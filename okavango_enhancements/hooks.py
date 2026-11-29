@@ -361,5 +361,15 @@ _register_finance_gl_hook(
     "before_submit",
     "okavango_enhancements.finance_gl_approval.controls.expense_before_submit",
 )
+_register_finance_gl_hook(
+    "Expense Entry",
+    "before_update_after_submit",
+    "okavango_enhancements.finance_gl_approval.controls.expense_before_update_after_submit",
+)
+_register_finance_gl_hook(
+    "Expense Entry",
+    "before_cancel",
+    "okavango_enhancements.finance_gl_approval.controls.expense_before_cancel",
+)
 
 # OKAVANGO_GL_APPROVAL_END

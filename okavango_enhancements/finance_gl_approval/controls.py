@@ -5,6 +5,8 @@ itself. These hooks enforce an independent, named-user approval at submit time.
 Do not make DB writes, commits, or bank releases from these hooks.
 """
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 from hashlib import sha256
 from html import escape
 import json
@@ -18,13 +20,15 @@ SITE_KEY = "okavango_finance_gl_approval_authorized_site"
 USERS_KEY = "okavango_finance_gl_approver_users"
 PREPARER_ROLE = "Okavango GL Preparer"
 PAYMENT_DRAFT_ROLE = "Okavango Payment Entry Operator"
-RECEIPT_ROLE = "Okavango Customer Receipt Poster"
+RECEIPT_ROLE = "Sales User"
+RECEIPT_CANCEL_ROLE = "Accounts Manager"
 APPROVER_ROLE = "Okavango GL Final Approver"
 DRAFT = "Draft"
 PENDING = "Pending Executive Approval"
 RETURNED = "Returned for Correction"
 APPROVED = "Approved"
 RECEIPT = "Customer Receipt Posted"
+CANCELLED = "Cancelled"
 CONTROLLED_DOCTYPES = ("Payment Entry", "Journal Entry")
 AUDIT_FIELDS = (
     "custom_gl_prepared_by", "custom_gl_sent_at", "custom_gl_approved_by",
@@ -57,7 +61,12 @@ def _approver_users():
             users = json.loads(users)
         except (ValueError, TypeError):
             frappe.throw(_("Approver user configuration must be a JSON list."))
-    if not isinstance(users, (list, tuple)) or len(set(users)) != 2:
+    if (
+        not isinstance(users, (list, tuple))
+        or len(users) != 2
+        or any(not isinstance(user, str) or not user.strip() for user in users)
+        or users[0] == users[1]
+    ):
         frappe.throw(_("Exactly two distinct COO/CEO user accounts must be configured."))
     return set(users)
 
@@ -72,6 +81,89 @@ def is_authorized_approver(user=None):
 
 
 EXPENSE_SOURCE_FIELD = "custom_gl_source_expense_entry"
+EXPENSE_AUDIT_FIELDS = ("custom_gl_approved_by", "custom_gl_approved_at")
+AUTO_EXPENSE_ACTION = "Auto Post Approved Expense"
+# Private, request-local context. Only the approved Expense Entry submit handler
+# may establish it, for one newly inserted Journal Entry, inside one DB transaction.
+_AUTO_EXPENSE_POST = ContextVar("okavango_finance_auto_expense_post", default=None)
+
+
+def _require_expense_audit_fields():
+    meta = frappe.get_meta("Expense Entry")
+    missing = [field for field in EXPENSE_AUDIT_FIELDS if not meta.has_field(field)]
+    if missing:
+        frappe.throw(
+            _("Expense Entry executive audit fields are not installed: {0}").format(", ".join(missing)),
+            frappe.PermissionError,
+        )
+
+
+def _expense_approval_for_autopost(doc):
+    """Only a signed, independently approved source can post through this JE."""
+    context = _AUTO_EXPENSE_POST.get()
+    if not context:
+        return None
+    if (
+        doc.doctype != "Journal Entry"
+        or context != (doc.name, doc.get(EXPENSE_SOURCE_FIELD), frappe.session.user)
+    ):
+        frappe.throw(_("Expense autopost context does not match the Journal Entry."), frappe.PermissionError)
+    _require_expense_audit_fields()
+    expense = _verify_expense_source(doc)
+    if (
+        not expense
+        or not is_authorized_approver(frappe.session.user)
+        or expense.owner == frappe.session.user
+        or expense.custom_gl_approved_by != frappe.session.user
+        or not expense.custom_gl_approved_at
+        or doc.owner != frappe.session.user
+    ):
+        frappe.throw(_("A verified independent Expense Entry executive approval is required."), frappe.PermissionError)
+    return expense
+
+
+@contextmanager
+def approved_expense_auto_post(expense_entry, journal_entry):
+    """Private, single-JE posting scope; never callable through a whitelisted API."""
+    if not _enabled():
+        frappe.throw(_("Finance GL approval is inactive."), frappe.PermissionError)
+    _require_site()
+    if (
+        expense_entry.doctype != "Expense Entry"
+        or getattr(expense_entry, "_action", None) != "submit"
+        or cint(expense_entry.docstatus) != 1
+        or expense_entry.status != "Approved"
+        or journal_entry.is_new()
+        or journal_entry.doctype != "Journal Entry"
+        or not journal_entry.name
+        or journal_entry.get(EXPENSE_SOURCE_FIELD) != expense_entry.name
+    ):
+        frappe.throw(_("Expense posting context requires the submitted source and a saved Journal Entry."), frappe.PermissionError)
+    _require_expense_audit_fields()
+    source = frappe.db.get_value(
+        "Expense Entry", expense_entry.name,
+        ["owner", "status", "docstatus", "custom_gl_approved_by", "custom_gl_approved_at"],
+        as_dict=True,
+    )
+    if (
+        not source
+        or cint(source.docstatus) != 1
+        or source.status != "Approved"
+        or source.owner == frappe.session.user
+        or not is_authorized_approver(frappe.session.user)
+        or source.custom_gl_approved_by != frappe.session.user
+        or not source.custom_gl_approved_at
+        or journal_entry.owner != frappe.session.user
+    ):
+        frappe.throw(_("The Expense Entry has no verified independent executive approval."), frappe.PermissionError)
+    if _AUTO_EXPENSE_POST.get() is not None:
+        frappe.throw(_("Nested automatic Expense Entry posting is not allowed."), frappe.PermissionError)
+    token = _AUTO_EXPENSE_POST.set((journal_entry.name, expense_entry.name, frappe.session.user))
+    try:
+        yield
+    finally:
+        _AUTO_EXPENSE_POST.reset(token)
+
 
 
 def _verify_expense_source(doc, previous=None):
@@ -101,7 +193,7 @@ def _verify_expense_source(doc, previous=None):
     expense = frappe.db.get_value(
         "Expense Entry",
         source_name,
-        ["owner", "status", "docstatus", "company"],
+        ["owner", "status", "docstatus", "company", "custom_gl_approved_by", "custom_gl_approved_at"],
         as_dict=True
     )
 
@@ -153,15 +245,30 @@ def _require_preparer():
 
 
 def _require_receipt_poster():
-    """Separate customer-collection authority from outgoing GL preparation.
+    """Permit existing Sales Users to post *genuine* customer receipts only.
 
-    Role membership does not itself grant Submit DocPerm. ERPNext's normal
-    Payment Entry permissions and the workflow transition still apply.
+    This does not grant outgoing payment authority. Payment Entry Submit
+    DocPerm, the Sales User workflow action and its Draft editing permission
+    still apply separately. Never grant a new dedicated receipt-poster role.
     """
     actor = frappe.session.user
     if actor in (None, "Guest", "Administrator") or RECEIPT_ROLE not in frappe.get_roles(actor):
         frappe.throw(
-            _("An authorised customer-receipt poster is required."),
+            _("An authorised Sales User is required for customer receipts."),
+            frappe.PermissionError,
+        )
+
+
+def _require_receipt_canceller(doc):
+    """Finance cancels an already-posted customer receipt, not Sales staff."""
+    actor = frappe.session.user
+    if (
+        actor in (None, "Guest", "Administrator")
+        or RECEIPT_CANCEL_ROLE not in frappe.get_roles(actor)
+        or actor == doc.owner
+    ):
+        frappe.throw(
+            _("An independent Accounts Manager must cancel the customer receipt."),
             frappe.PermissionError,
         )
 
@@ -221,10 +328,18 @@ def _require_fields(doc):
 
 
 def _require_support(doc):
-    """Supporting file may be attached to this entry or its linked OPR."""
+    """Supporting evidence on the JE, linked OPR, or source Expense Entry."""
     if frappe.db.exists("File", {"attached_to_doctype": doc.doctype,
                                 "attached_to_name": doc.name, "is_folder": 0}):
         return
+    if doc.doctype == "Journal Entry" and doc.get(EXPENSE_SOURCE_FIELD):
+        source = _verify_expense_source(doc)
+        if source and frappe.db.exists("File", {
+            "attached_to_doctype": "Expense Entry",
+            "attached_to_name": doc.get(EXPENSE_SOURCE_FIELD),
+            "is_folder": 0,
+        }):
+            return
     source_name = doc.get("custom_operational_payment_request") if doc.doctype == "Journal Entry" else None
     if source_name and frappe.db.exists("Operational Payment Request", source_name):
         if frappe.db.exists("File", {"attached_to_doctype": "Operational Payment Request",
@@ -232,7 +347,48 @@ def _require_support(doc):
             return
         if frappe.db.get_value("Operational Payment Request", source_name, "supporting_document"):
             return
-    frappe.throw(_("Attach supporting evidence to the entry (or linked OPR) before approval."))
+    frappe.throw(_("Attach supporting evidence to the entry, linked Expense Entry, or OPR before approval."))
+
+
+
+def _check_cancellation_transition(doc, previous):
+    """Refuse cancellations that bypass the exact approved workflow path.
+
+    Expense-linked JEs (including historical entries) are held until a
+    separately designed coordinated reversal is tested and authorised.
+    """
+    if doc.doctype == "Journal Entry" and (
+        doc.get(EXPENSE_SOURCE_FIELD)
+        or (previous and previous.get(EXPENSE_SOURCE_FIELD))
+    ):
+        frappe.throw(
+            _("Expense-linked Journal Entries cannot be cancelled independently. "
+              "Use a coordinated expense reversal procedure."),
+            frappe.PermissionError,
+        )
+    if (
+        not previous
+        or cint(previous.docstatus) != 1
+        or cint(doc.docstatus) != 2
+        or doc.get("workflow_state") != CANCELLED
+    ):
+        frappe.throw(_("Cancellation must use an approved workflow action."), frappe.PermissionError)
+    if doc.owner != previous.owner or _fingerprint(doc) != _fingerprint(previous):
+        frappe.throw(_("Cancellation cannot change posted financial details."), frappe.PermissionError)
+    for field in AUDIT_FIELDS + (REASON_FIELD,):
+        if doc.get(field) != previous.get(field):
+            frappe.throw(_("Cancellation cannot modify the approval audit."), frappe.PermissionError)
+
+    old_state = previous.get("workflow_state")
+    if doc.doctype == "Payment Entry" and old_state == RECEIPT:
+        if not genuine_customer_receipt(previous):
+            frappe.throw(_("Only genuine customer receipts use receipt cancellation."), frappe.PermissionError)
+        _require_receipt_canceller(doc)
+        return
+    if old_state == APPROVED:
+        _require_approver(doc)
+        return
+    frappe.throw(_("Cancellation is unavailable for this workflow state."), frappe.PermissionError)
 
 
 def validate(doc, method=None):
@@ -242,6 +398,9 @@ def validate(doc, method=None):
     _require_site()
     _require_fields(doc)
     previous = doc.get_doc_before_save()
+    if previous and cint(previous.docstatus) == 1 and cint(doc.docstatus) == 2:
+        _check_cancellation_transition(doc, previous)
+        return
     _verify_expense_source(doc, previous)
     state = doc.get("workflow_state") or DRAFT
     old_state = (previous.get("workflow_state") or DRAFT) if previous else None
@@ -326,6 +485,16 @@ def validate(doc, method=None):
         doc.set("custom_gl_last_rejected_at", now_datetime())
         return
 
+    if old_state == DRAFT and state == APPROVED and doc.doctype == "Journal Entry":
+        # The only direct Draft -> Approved path is for a JE automatically
+        # generated inside the on_submit hook of its already-approved Expense.
+        expense = _expense_approval_for_autopost(doc)
+        if not expense or cint(doc.docstatus) != 1:
+            frappe.throw(_("Automatic expense GL posting is not authorised."), frappe.PermissionError)
+        if _fingerprint(doc) != _fingerprint(previous):
+            frappe.throw(_("Automated posting changed Journal Entry financial details."))
+        return
+
     if old_state == PENDING and state == APPROVED:
         _require_approver(doc)
         if cint(doc.docstatus) != 1:
@@ -351,6 +520,11 @@ def expense_validate_return(doc, method=None):
         return
     _require_site()
     prior = doc.get_doc_before_save()
+    _require_expense_audit_fields()
+    # The validation event runs before before_submit; unsubmitted expenses
+    # must never be allowed to store fabricated executive audit values.
+    if cint(doc.docstatus) == 0 and any(doc.get(field) for field in EXPENSE_AUDIT_FIELDS):
+        frappe.throw(_("Expense approval audit fields are server controlled."), frappe.PermissionError)
     if not prior:
         if doc.get("status") == RETURNED:
             frappe.throw(_("New Expense Entries cannot start Returned."), frappe.PermissionError)
@@ -362,14 +536,13 @@ def expense_validate_return(doc, method=None):
     if previous_state == "Pending" and current_state == RETURNED:
         actor = frappe.session.user
         if (
-            actor in (None, "Guest", "Administrator")
-            or "Expense Approver" not in frappe.get_roles(actor)
-            or not prior.owner or actor == prior.owner
+            not prior.owner or actor == prior.owner
             or doc.owner != prior.owner
             or cint(prior.docstatus) != 0
             or cint(doc.docstatus) != 0
         ):
-            frappe.throw(_("Independent Expense Approver required for return."), frappe.PermissionError)
+            frappe.throw(_("Independent executive approval required for return."), frappe.PermissionError)
+        _require_approver(prior)
         if len(reason) < 8:
             frappe.throw(_("Enter a return reason of at least 8 characters before returning."))
         return
@@ -420,20 +593,14 @@ def expense_before_submit(doc, method=None):
         )
 
     actor = frappe.session.user
-
-    if (
-        actor in (None, "Guest", "Administrator")
-        or "Expense Approver" not in frappe.get_roles(actor)
-    ):
-        frappe.throw(
-            _("An authorised Expense Approver is required."),
-            frappe.PermissionError
-        )
+    _require_expense_audit_fields()
+    # Same named CEO/COO allowlist and separation of duties as JE/PE approval.
+    _require_approver(doc)
 
     saved = frappe.db.get_value(
         "Expense Entry",
         doc.name,
-        ["owner", "status", "docstatus", "company"],
+        ["owner", "status", "docstatus", "company", "custom_gl_approved_by", "custom_gl_approved_at"],
         as_dict=True
     )
 
@@ -468,6 +635,71 @@ def expense_before_submit(doc, method=None):
             _("You cannot approve an Expense Entry you created."),
             frappe.PermissionError
         )
+    if any(saved.get(field) or doc.get(field) for field in EXPENSE_AUDIT_FIELDS):
+        frappe.throw(_("Expense Entry approval fields must be empty before submission."), frappe.PermissionError)
+    if not frappe.db.exists("File", {
+        "attached_to_doctype": "Expense Entry", "attached_to_name": doc.name,
+        "is_folder": 0,
+    }):
+        frappe.throw(
+            _("Attach supporting evidence to the Expense Entry before executive approval."),
+            frappe.PermissionError,
+        )
+    # Capture the source approval during the actual independently authorised
+    # transition. This is persisted before the on_submit automatic JE hook.
+    doc.set("custom_gl_approved_by", actor)
+    doc.set("custom_gl_approved_at", now_datetime())
+    doc.set("approved_by", actor)  # Legacy read-only display field (User ID).
+
+
+def expense_before_update_after_submit(doc, method=None):
+    """Reject any post-submit mutation of expense executive attribution."""
+    if not _enabled():
+        return
+    _require_site()
+    _require_expense_audit_fields()
+    old = doc.get_doc_before_save()
+    if not old or cint(old.docstatus) != 1 or cint(doc.docstatus) != 1:
+        frappe.throw(_("Submitted Expense Entry history is required."), frappe.PermissionError)
+    if (
+        doc.owner != old.owner
+        or doc.company != old.company
+        or doc.get("status") != old.get("status")
+        or doc.get("approved_by") != old.get("approved_by")
+    ):
+        frappe.throw(_("Submitted Expense Entry approval details are immutable."), frappe.PermissionError)
+    if doc.get("custom_gl_approved_by") != old.get("custom_gl_approved_by"):
+        frappe.throw(_("Expense executive approver cannot be changed."), frappe.PermissionError)
+    # Frappe Desk may present Datetime values rounded to whole seconds.
+    incoming_at = doc.get("custom_gl_approved_at")
+    stored_at = old.get("custom_gl_approved_at")
+    if incoming_at != stored_at:
+        if not incoming_at or not stored_at:
+            frappe.throw(_("Expense executive approval timestamp cannot be changed."), frappe.PermissionError)
+        incoming_dt = get_datetime(incoming_at)
+        stored_dt = get_datetime(stored_at)
+        if incoming_dt != stored_dt and not (
+            incoming_dt.microsecond == 0
+            and abs((incoming_dt - stored_dt).total_seconds()) < 1
+        ):
+            frappe.throw(_("Expense executive approval timestamp cannot be changed."), frappe.PermissionError)
+        doc.set("custom_gl_approved_at", stored_at)
+
+
+def expense_before_cancel(doc, method=None):
+    """Do not orphan a linked JE while no coordinated reversal exists."""
+    if not _enabled():
+        return
+    _require_site()
+    if (
+        frappe.db.exists("Journal Entry", {EXPENSE_SOURCE_FIELD: doc.name})
+        or frappe.db.exists("Journal Entry", {"bill_no": doc.name})
+    ):
+        frappe.throw(
+            _("A linked Journal Entry exists. Coordinate the reversal before cancelling this Expense Entry."),
+            frappe.PermissionError,
+        )
+    _require_approver(doc)
 
 
 def before_submit(doc, method=None):
@@ -484,6 +716,19 @@ def before_submit(doc, method=None):
         if old.get("workflow_state") != DRAFT or doc.get("workflow_state") != RECEIPT:
             frappe.throw(_("Incoming receipts must use the Customer Receipt workflow action."), frappe.PermissionError)
         _require_receipt_poster()
+        return
+
+    if (doc.doctype == "Journal Entry" and old.get("workflow_state") == DRAFT
+            and doc.get("workflow_state") == APPROVED):
+        expense = _expense_approval_for_autopost(doc)
+        if not expense:
+            frappe.throw(_("A separate executive approval is required for this Journal Entry."), frappe.PermissionError)
+        if _fingerprint(old) != _fingerprint(doc):
+            frappe.throw(_("Automatic posting changed Journal Entry financial details."))
+        _require_support(doc)
+        doc.set("custom_gl_prepared_by", expense.owner)
+        doc.set("custom_gl_approved_by", expense.custom_gl_approved_by)
+        doc.set("custom_gl_approved_at", expense.custom_gl_approved_at)
         return
 
     if old.get("workflow_state") != PENDING or doc.get("workflow_state") != APPROVED:
@@ -525,9 +770,10 @@ def before_cancel(doc, method=None):
     if not _enabled() or doc.doctype not in CONTROLLED_DOCTYPES:
         return
     _require_site()
-    if doc.doctype == "Payment Entry" and genuine_customer_receipt(doc):
-        return  # Customer receipt cancellations follow existing delegated controls.
-    _require_approver(doc)
+    previous = doc.get_doc_before_save()
+    if not previous:
+        previous = frappe.get_doc(doc.doctype, doc.name)
+    _check_cancellation_transition(doc, previous)
 
 
 def on_update(doc, method=None):
@@ -545,6 +791,7 @@ def on_update(doc, method=None):
         RETURNED: "Returned for correction. Reason: " + str(doc.get(REASON_FIELD) or ""),
         APPROVED: "Approved and submitted to General Ledger",
         RECEIPT: "Incoming customer receipt submitted",
+        CANCELLED: "Finance transaction cancelled through the authorised workflow",
     }.get(state, "Workflow changed")
     frappe.get_doc({
         "doctype": "Comment", "comment_type": "Info", "reference_doctype": doc.doctype,
