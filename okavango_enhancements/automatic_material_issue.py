@@ -356,3 +356,66 @@ def before_automatic_stock_entry_cancel(se, method=None):
     approved = cint(frappe.conf.get(REVERSAL_FLAG, 0)) and "System Manager" in frappe.get_roles(frappe.session.user)
     if not approved:
         frappe.throw("Automatic Stock Entry reversal requires System Manager and temporary reversal flag.")
+
+
+@frappe.whitelist()
+def get_feature_console_status():
+    """Read-only diagnostic for Material Request auto posting."""
+    roles = set(frappe.get_roles(frappe.session.user))
+
+    if (
+        frappe.session.user != "Administrator"
+        and not roles.intersection({"System Manager", "COO Approver"})
+    ):
+        frappe.throw("Not permitted", frappe.PermissionError)
+
+    handlers = frappe.get_hooks("doc_events").get(
+        "Material Request", {}
+    ).get("on_submit", [])
+
+    if isinstance(handlers, str):
+        handlers = [handlers]
+
+    hook_registered = (
+        "okavango_enhancements.automatic_material_issue."
+        "on_material_request_submit" in handlers
+    )
+
+    stock_meta = frappe.get_meta("Stock Entry")
+    reference_exists = bool(stock_meta.has_field(LINK_FIELD))
+
+    workflow = frappe.db.get_value(
+        "Workflow",
+        WORKFLOW,
+        ["is_active", "document_type"],
+        as_dict=True,
+    )
+
+    workflow_active = bool(
+        workflow
+        and cint(workflow.is_active)
+        and workflow.document_type == "Material Request"
+    )
+
+    authorized = _site_authorized()
+    flag_enabled = cint(frappe.conf.get(FLAG, 0)) == 1
+
+    outcome = stock_meta.get_field("custom_run_outcome")
+
+    return {
+        "code_loaded": True,
+        "site_authorized": authorized,
+        "feature_flag_enabled": flag_enabled,
+        "enabled": _enabled(),
+        "hook_registered": hook_registered,
+        "reference_field_exists": reference_exists,
+        "workflow_active": workflow_active,
+        "run_outcome_required": bool(outcome and outcome.reqd),
+        "ready_for_controlled_test": all([
+            authorized,
+            flag_enabled,
+            hook_registered,
+            reference_exists,
+            workflow_active,
+        ]),
+    }
