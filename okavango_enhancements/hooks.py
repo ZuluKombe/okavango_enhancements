@@ -373,3 +373,12 @@ _register_finance_gl_hook(
 )
 
 # OKAVANGO_GL_APPROVAL_END
+
+
+# Okavango Material Request diagnostic - read only.
+# Preserve other DocType JavaScript registrations.
+doctype_js = {
+    **globals().get("doctype_js", {}),
+    "Material Request": "public/js/material_request_status_console.js",
+    "Stock Entry": "public/js/material_request_status_console.js",
+}
