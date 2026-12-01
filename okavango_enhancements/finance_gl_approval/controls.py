@@ -13,7 +13,7 @@ import json
 
 import frappe
 from frappe import _
-from frappe.utils import cint, now_datetime, get_datetime
+from frappe.utils import cint, flt, now_datetime, get_datetime
 
 FEATURE_FLAG = "okavango_finance_gl_approval_enabled"
 SITE_KEY = "okavango_finance_gl_approval_authorized_site"
@@ -22,6 +22,7 @@ PREPARER_ROLE = "Okavango GL Preparer"
 PAYMENT_DRAFT_ROLE = "Okavango Payment Entry Operator"
 RECEIPT_ROLE = "Sales User"
 RECEIPT_CANCEL_ROLE = "Accounts Manager"
+RECEIPT_OVERPAYMENT_ACCOUNTS_KEY = "okavango_customer_receipt_overpayment_accounts"
 APPROVER_ROLE = "Okavango GL Final Approver"
 DRAFT = "Draft"
 PENDING = "Pending Executive Approval"
@@ -282,19 +283,60 @@ def _account_type(name, company, expected):
                 and not account.disabled and not account.is_group)
 
 
-def genuine_customer_receipt(doc):
+def _is_incoming_customer_payment(doc):
     """A Receive flag alone must not exempt an alternative bank transfer."""
     return bool(
         doc.doctype == "Payment Entry"
         and doc.get("payment_type") == "Receive"
         and doc.get("party_type") == "Customer"
         and doc.get("party")
-        and not (doc.get("deductions") or [])
         and float(doc.get("paid_amount") or 0) > 0
         and float(doc.get("received_amount") or 0) > 0
         and _account_type(doc.get("paid_from"), doc.get("company"), {"Receivable"})
         and _account_type(doc.get("paid_to"), doc.get("company"), {"Bank", "Cash"})
     )
+
+
+def genuine_customer_receipt(doc):
+    """Allow ordinary receipts and a single liability credit for the exact excess."""
+    if not _is_incoming_customer_payment(doc):
+        return False
+
+    deductions = doc.get("deductions") or []
+    if not deductions:
+        return True
+    if len(deductions) != 1 or doc.get("taxes") or doc.get("apply_tax_withholding_amount"):
+        return False
+
+    deduction = deductions[0]
+    company = doc.get("company")
+    accounts = frappe.conf.get(RECEIPT_OVERPAYMENT_ACCOUNTS_KEY)
+    account_name = accounts.get(company) if isinstance(accounts, dict) else None
+    if (
+        not account_name
+        or deduction.get("account") != account_name
+        or deduction.get("is_exchange_gain_loss")
+    ):
+        return False
+
+    account = frappe.db.get_value(
+        "Account", account_name, ["company", "root_type", "disabled", "is_group"], as_dict=True
+    )
+    if (
+        not account
+        or account.company != company
+        or account.root_type != "Liability"
+        or account.disabled
+        or account.is_group
+    ):
+        return False
+
+    precision = doc.precision("base_paid_amount")
+    paid = flt(doc.get("base_paid_amount"), precision)
+    received = flt(doc.get("base_received_amount"), precision)
+    allocated = flt(doc.get("base_total_allocated_amount"), precision)
+    amount = flt(deduction.get("amount"), precision)
+    return paid == received and 0 < allocated < paid and amount == flt(allocated - paid, precision)
 
 
 def _clean(value):
@@ -382,7 +424,7 @@ def _check_cancellation_transition(doc, previous):
 
     old_state = previous.get("workflow_state")
     if doc.doctype == "Payment Entry" and old_state == RECEIPT:
-        if not genuine_customer_receipt(previous):
+        if not _is_incoming_customer_payment(previous):
             frappe.throw(_("Only genuine customer receipts use receipt cancellation."), frappe.PermissionError)
         _require_receipt_canceller(doc)
         return

@@ -67,7 +67,10 @@ def _transitions(is_payment):
         transitions.append({
             "state": DRAFT, "action": "Post Customer Receipt", "next_state": RECEIPT,
             "allowed": RECEIPT_ROLE, "allow_self_approval": 1,
-            "condition": "doc.payment_type == 'Receive' and doc.party_type == 'Customer' and not doc.deductions",
+            "condition": (
+                "doc.payment_type == 'Receive' and doc.party_type == 'Customer' and doc.party "
+                "and (doc.paid_amount or 0) > 0 and (doc.received_amount or 0) > 0"
+            ),
         })
     return transitions
 
