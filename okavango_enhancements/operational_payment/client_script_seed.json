@@ -3,7 +3,7 @@
     "docstatus": 0,
     "doctype": "Client Script",
     "dt": "Operational Payment Request",
-    "enabled": 0,
+    "enabled": 1,
     "modified": "2026-11-07 09:14:16.211927",
     "module": null,
     "name": "Okavango OPR Original Package Clone",
