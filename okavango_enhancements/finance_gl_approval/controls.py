@@ -29,6 +29,7 @@ RETURNED = "Returned for Correction"
 APPROVED = "Approved"
 RECEIPT = "Customer Receipt Posted"
 CANCELLED = "Cancelled"
+JOURNAL_CANCEL_ACTION = "Cancel Approved Journal Entry"
 CONTROLLED_DOCTYPES = ("Payment Entry", "Journal Entry")
 AUDIT_FIELDS = (
     "custom_gl_prepared_by", "custom_gl_sent_at", "custom_gl_approved_by",
@@ -386,6 +387,20 @@ def _check_cancellation_transition(doc, previous):
         _require_receipt_canceller(doc)
         return
     if old_state == APPROVED:
+        if doc.doctype == "Journal Entry" and frappe.session.user == "Administrator":
+            from frappe.model.workflow import get_transitions
+
+            if not any(
+                transition.action == JOURNAL_CANCEL_ACTION
+                and transition.next_state == CANCELLED
+                and transition.allowed == APPROVER_ROLE
+                for transition in get_transitions(previous)
+            ):
+                frappe.throw(
+                    _("Administrator cancellation requires the Cancel Approved Journal Entry workflow action."),
+                    frappe.PermissionError,
+                )
+            return
         _require_approver(doc)
         return
     frappe.throw(_("Cancellation is unavailable for this workflow state."), frappe.PermissionError)
