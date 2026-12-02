@@ -120,6 +120,42 @@ def readiness_report():
     }
 
 
+def enable_on_site(expected_site):
+    """Enable future automatic stock posting on one explicitly authorized site."""
+    if expected_site != frappe.local.site:
+        frappe.throw("The specified site does not match the active bench site.")
+
+    readiness = readiness_report()
+    status = get_feature_console_status()
+    stock_meta = frappe.get_meta("Stock Entry")
+    link = stock_meta.get_field(LINK_FIELD)
+    outcome = stock_meta.get_field("custom_run_outcome")
+    checks = {
+        "Material Request approval workflow": readiness["workflow_active"],
+        "Material Request submit hook": status["hook_registered"],
+        "unique Stock Entry link to Material Request": (
+            link and link.fieldtype == "Link" and link.options == "Material Request" and cint(link.unique)
+        ),
+        "Material Issue stock entry type": readiness["material_issue_type_exists"],
+        "Material Transfer stock entry type": readiness["material_transfer_type_exists"],
+        "Stock Entry Run Outcome can be populated automatically": (
+            not outcome or not outcome.reqd or bool(outcome.default)
+        ),
+    }
+    missing = [check for check, passed in checks.items() if not passed]
+    if missing:
+        frappe.throw("Automatic Material Request posting is not ready: " + ", ".join(missing))
+
+    if not readiness["enabled"]:
+        from frappe.installer import update_site_config
+
+        update_site_config(FLAG, 1)
+        frappe.conf[FLAG] = 1
+        frappe.clear_cache()
+
+    return {"site": frappe.local.site, "enabled": _enabled(), "rules": readiness["rules"]}
+
+
 def _mode_for(mr):
     return purpose_rules().get(mr.material_request_type, "manual")
 
