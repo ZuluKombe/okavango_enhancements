@@ -370,30 +370,6 @@ def _require_fields(doc):
             doc.doctype, ", ".join(missing)))
 
 
-def _require_support(doc):
-    """Supporting evidence on the JE, linked OPR, or source Expense Entry."""
-    if frappe.db.exists("File", {"attached_to_doctype": doc.doctype,
-                                "attached_to_name": doc.name, "is_folder": 0}):
-        return
-    if doc.doctype == "Journal Entry" and doc.get(EXPENSE_SOURCE_FIELD):
-        source = _verify_expense_source(doc)
-        if source and frappe.db.exists("File", {
-            "attached_to_doctype": "Expense Entry",
-            "attached_to_name": doc.get(EXPENSE_SOURCE_FIELD),
-            "is_folder": 0,
-        }):
-            return
-    source_name = doc.get("custom_operational_payment_request") if doc.doctype == "Journal Entry" else None
-    if source_name and frappe.db.exists("Operational Payment Request", source_name):
-        if frappe.db.exists("File", {"attached_to_doctype": "Operational Payment Request",
-                                    "attached_to_name": source_name, "is_folder": 0}):
-            return
-        if frappe.db.get_value("Operational Payment Request", source_name, "supporting_document"):
-            return
-    frappe.throw(_("Attach supporting evidence to the entry, linked Expense Entry, or OPR before approval."))
-
-
-
 def _check_cancellation_transition(doc, previous):
     """Refuse cancellations that bypass the exact approved workflow path.
 
@@ -782,7 +758,6 @@ def before_submit(doc, method=None):
             frappe.throw(_("A separate executive approval is required for this Journal Entry."), frappe.PermissionError)
         if _fingerprint(old) != _fingerprint(doc):
             frappe.throw(_("Automatic posting changed Journal Entry financial details."))
-        _require_support(doc)
         doc.set("custom_gl_prepared_by", expense.owner)
         doc.set("custom_gl_approved_by", expense.custom_gl_approved_by)
         doc.set("custom_gl_approved_at", expense.custom_gl_approved_at)
@@ -793,7 +768,7 @@ def before_submit(doc, method=None):
     _require_approver(doc)
     if _fingerprint(old) != _fingerprint(doc):
         frappe.throw(_("Posting values differ from the submitted approval request."))
-    _require_support(doc)
+    _verify_expense_source(doc, old)
     doc.set("custom_gl_approved_by", frappe.session.user)
     doc.set("custom_gl_approved_at", now_datetime())
 
