@@ -21,6 +21,7 @@ APPROVER_ROLE = 'Operational Payment Approver'
 APPROVED_STATE = 'Approved'                 # already active on clone
 PAID_STATE = 'Paid'
 FEATURE_FLAG = 'okavango_opr_expense_enabled'
+FINANCE_SETTINGS = 'OPR Finance Settings'
 IMMUTABLE_AFTER_APPROVAL = (
     'request_date', 'company', 'department', 'category', 'requested_amount',
     'currency', 'required_by', 'payee_name', 'payment_method',
@@ -30,7 +31,17 @@ IMMUTABLE_AFTER_APPROVAL = (
 )
 
 
+def _finance_settings():
+    if frappe.db.exists('DocType', FINANCE_SETTINGS):
+        return frappe.get_cached_doc(FINANCE_SETTINGS)
+    return None
+
+
 def _enabled():
+    settings = _finance_settings()
+    mode = settings.get('expense_creation') if settings else None
+    if mode in ('Enabled', 'Disabled'):
+        return mode == 'Enabled'
     return str(frappe.conf.get(FEATURE_FLAG, '0')).lower() in ('true', '1', 'yes')
 
 
@@ -113,13 +124,19 @@ def _source_note(source):
 
 def _mapped_payment_account(source):
     """Resolve and validate a company-specific OPR payment ledger."""
+    method = (source.get("payment_method") or "").strip()
+    settings = _finance_settings()
+    payment_accounts = settings.get("payment_accounts", []) if settings else []
+    for row in payment_accounts:
+        if row.company == source.company and row.payment_method == method:
+            return validate_payment_account(row.account, source.company)
+
     mapping = frappe.conf.get("okavango_opr_payment_accounts") or {}
 
     if not isinstance(mapping, dict):
         frappe.throw(_("Invalid OPR payment account configuration."))
 
     company_mapping = mapping.get(source.company) or {}
-    method = (source.get("payment_method") or "").strip()
     name = company_mapping.get(method)
 
     if not name:
@@ -129,6 +146,10 @@ def _mapped_payment_account(source):
             )
         )
 
+    return validate_payment_account(name, source.company)
+
+
+def validate_payment_account(name, company):
     account = frappe.db.get_value(
         "Account",
         name,
@@ -141,7 +162,7 @@ def _mapped_payment_account(source):
 
     if (
         not account
-        or account.company != source.company
+        or account.company != company
         or account.root_type != "Asset"
         or account.account_type not in ("Cash", "Bank")
         or account.account_currency != "ZMW"
@@ -152,10 +173,16 @@ def _mapped_payment_account(source):
 
     return name
 
+
 @frappe.whitelist()
 def get_button_state(source_name):
-    if not _enabled() or not _finance_user():
+    if not _finance_user():
         return {'allowed': False}
+    if not _enabled():
+        return {
+            'allowed': False,
+            'reason': _('Operational expense creation is disabled on this site.'),
+        }
     try:
         source = _get_source(source_name)
         _require_source_ready(source)

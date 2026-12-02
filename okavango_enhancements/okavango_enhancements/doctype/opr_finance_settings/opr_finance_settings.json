@@ -1,0 +1,37 @@
+{
+  "doctype": "DocType",
+  "module": "Okavango Enhancements",
+  "engine": "InnoDB",
+  "name": "OPR Finance Settings",
+  "issingle": 1,
+  "track_changes": 1,
+  "fields": [
+    {
+      "fieldname": "expense_creation",
+      "fieldtype": "Select",
+      "label": "Expense Creation",
+      "options": "Use Site Configuration\nEnabled\nDisabled",
+      "default": "Use Site Configuration",
+      "reqd": 1
+    },
+    {
+      "fieldname": "payment_accounts",
+      "fieldtype": "Table",
+      "label": "Payment Accounts",
+      "options": "OPR Finance Payment Account",
+      "description": "Company and payment method pairs without a row use the site's existing payment account configuration."
+    }
+  ],
+  "permissions": [
+    {
+      "role": "System Manager",
+      "create": 1,
+      "read": 1,
+      "write": 1
+    }
+  ],
+  "field_order": [
+    "expense_creation",
+    "payment_accounts"
+  ]
+}
