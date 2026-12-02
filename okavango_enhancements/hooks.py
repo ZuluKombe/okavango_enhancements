@@ -379,6 +379,7 @@ _register_finance_gl_hook(
 # Preserve other DocType JavaScript registrations.
 doctype_js = {
     **globals().get("doctype_js", {}),
+    "Journal Entry": "public/js/opr_journal_cost_center.js",
     "Material Request": "public/js/material_request_status_console.js",
     "Stock Entry": "public/js/material_request_status_console.js",
 }
