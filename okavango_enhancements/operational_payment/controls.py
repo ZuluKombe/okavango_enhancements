@@ -174,6 +174,35 @@ def validate_payment_account(name, company):
     return name
 
 
+def _mode_accounts(company):
+    """Return enabled modes with a single eligible company ledger."""
+    rows = frappe.db.sql("""
+        SELECT m.name AS mode, a.name AS account
+        FROM `tabMode of Payment` m
+        JOIN `tabMode of Payment Account` d ON d.parent = m.name
+        JOIN `tabAccount` a ON a.name = d.default_account AND a.company = d.company
+        WHERE m.enabled = 1 AND d.company = %s AND a.disabled = 0 AND a.is_group = 0
+          AND a.root_type = 'Asset' AND a.account_type IN ('Cash', 'Bank')
+          AND a.account_currency = 'ZMW'
+        ORDER BY m.name
+    """, (company,), as_dict=True)
+    accounts = {}
+    for row in rows:
+        if row.mode in accounts and accounts[row.mode] != row.account:
+            frappe.throw(_("Multiple company ledgers configured for mode {0}.").format(row.mode))
+        accounts[row.mode] = row.account
+    return accounts
+
+
+def _credit_ledger(source, mode):
+    if not mode:
+        return _mapped_payment_account(source)
+    account = _mode_accounts(source.company).get(mode)
+    if not account:
+        frappe.throw(_("Select an enabled payment mode with a valid company cash or bank ledger."))
+    return account
+
+
 @frappe.whitelist()
 def get_button_state(source_name):
     if not _finance_user():
@@ -189,13 +218,15 @@ def get_button_state(source_name):
         if not frappe.has_permission(JOURNAL_DTYPE, 'create'):
             return {'allowed': False}
         other = _active_journal(source_name)
-        return {'allowed': not bool(other), 'existing_name': other.name if other else None}
+        if other:
+            return {'allowed': False, 'existing_name': other.name}
+        return {'allowed': True, 'payment_modes': list(_mode_accounts(source.company))}
     except Exception:
         return {'allowed': False}
 
 
 @frappe.whitelist()
-def get_journal_entry_prefill(source_name):
+def get_journal_entry_prefill(source_name, mode_of_payment=None):
     """Return UNSAVED prefill; finance chooses two ledger accounts before saving."""
     if not _enabled():
         frappe.throw(_('Operational expense creation remains disabled on this site.'))
@@ -213,6 +244,7 @@ def get_journal_entry_prefill(source_name):
             'company': source.company,
             'voucher_type': 'Journal Entry',
             'posting_date': nowdate(),
+            'mode_of_payment': mode_of_payment,
             JE_LINK_FIELD: source.name,
             'custom_customer_order_reference': _order_ref(source),
             'user_remark': _source_note(source),
@@ -220,7 +252,7 @@ def get_journal_entry_prefill(source_name):
         'accounts': [
             {'debit_in_account_currency': amount, 'credit_in_account_currency': 0,
              'debit': amount, 'credit': 0, 'cost_center': source.get('cost_center') or None},
-            {'account': _mapped_payment_account(source), 'debit_in_account_currency': 0, 'credit_in_account_currency': amount,
+            {'account': _credit_ledger(source, mode_of_payment), 'debit_in_account_currency': 0, 'credit_in_account_currency': amount,
              'debit': 0, 'credit': amount},
         ],
         'amount': amount,
@@ -313,7 +345,9 @@ def validate_journal_entry(doc, method=None):
     _check_account(debit.account, source.company, expense=True)
     _check_account(credit.account, source.company, expense=False)
 
-    expected_account = _mapped_payment_account(source)
+    if previous and previous.get("mode_of_payment") and not doc.get("mode_of_payment"):
+        frappe.throw(_("A saved OPR payment mode cannot be cleared."))
+    expected_account = _credit_ledger(source, doc.get("mode_of_payment"))
     if credit.account != expected_account:
         frappe.throw(
             _("Credit account must match the configured payment method: {0}")
