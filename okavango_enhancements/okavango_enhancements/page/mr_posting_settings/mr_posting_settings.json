@@ -1,0 +1,11 @@
+{
+  "doctype": "Page",
+  "name": "mr-posting-settings",
+  "page_name": "mr-posting-settings",
+  "title": "Material Request Posting Settings",
+  "module": "Okavango Enhancements",
+  "standard": "Yes",
+  "roles": [
+    {"role": "System Manager"}
+  ]
+}

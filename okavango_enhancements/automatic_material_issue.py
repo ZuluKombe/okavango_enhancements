@@ -455,3 +455,22 @@ def get_feature_console_status():
             workflow_active,
         ]),
     }
+
+
+@frappe.whitelist(methods=["POST"])
+def set_posting_enabled(enabled):
+    """Change the existing site switch from the Material Request settings page."""
+    frappe.only_for("System Manager")
+    _require_authorized_site()
+    if str(enabled) not in ("0", "1"):
+        frappe.throw("Choose whether to enable automatic stock posting.")
+
+    if str(enabled) == "1":
+        return enable_on_site(frappe.local.site)
+
+    from frappe.installer import update_site_config
+
+    update_site_config(FLAG, 0)
+    frappe.conf[FLAG] = 0
+    frappe.clear_cache()
+    return {"site": frappe.local.site, "enabled": _enabled()}
