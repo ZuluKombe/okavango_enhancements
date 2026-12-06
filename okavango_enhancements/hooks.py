@@ -201,7 +201,15 @@ app_license = "MIT"
 # Operational Payment Request - accounting and validation
 # ----------------------------------------------------------
 
+override_doctype_class = {
+    "Work Order": "okavango_enhancements.job_card_control.overrides.OkavangoWorkOrder",
+    "Stock Entry": "okavango_enhancements.job_card_control.overrides.OkavangoStockEntry",
+}
+
 doc_events = {
+    "Job Card": {
+        "before_insert": "okavango_enhancements.job_card_control.overrides.block_new_job_cards",
+    },
     "Journal Entry": {
         "validate": "okavango_enhancements.operational_payment.controls.validate_journal_entry",
         "before_submit": "okavango_enhancements.operational_payment.controls.validate_journal_entry",

@@ -1,0 +1,48 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "creation": "2026-10-23 18:20:38.190571",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "enable_job_cards"
+ ],
+ "fields": [
+  {
+   "default": "1",
+   "fieldname": "enable_job_cards",
+   "fieldtype": "Check",
+   "label": "Enable Job Cards"
+  }
+ ],
+ "grid_page_length": 50,
+ "index_web_pages_for_search": 1,
+ "issingle": 1,
+ "links": [],
+ "modified": "2026-10-23 18:23:48.887403",
+ "modified_by": "Administrator",
+ "module": "Okavango Enhancements",
+ "name": "Okavango Manufacturing Settings",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1,
+   "submit": 0,
+   "cancel": 0,
+   "amend": 0
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1,
+ "is_submittable": 0
+}
