@@ -1,0 +1,20 @@
+{
+  "doctype": "Page",
+  "name": "okavango-replacement-dispatch",
+  "page_name": "okavango-replacement-dispatch",
+  "title": "Okavango Replacement Dispatch Queue",
+  "module": "Okavango Enhancements",
+  "standard": "Yes",
+  "system_page": 0,
+  "roles": [
+    {
+      "role": "Okavango Replacement Dispatch"
+    },
+    {
+      "role": "Customer Care Agent"
+    },
+    {
+      "role": "Customer Care Shift Supervisor"
+    }
+  ]
+}

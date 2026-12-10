@@ -1,0 +1,27 @@
+{
+  "doctype": "Report",
+  "name": "Okavango Stock Replacement Accountability",
+  "report_name": "Okavango Stock Replacement Accountability",
+  "ref_doctype": "Okavango Item Replacement",
+  "module": "Okavango Enhancements",
+  "report_type": "Script Report",
+  "is_standard": "Yes",
+  "disabled": 0,
+  "prepared_report": 0,
+  "add_total_row": 0,
+  "owner": "Administrator",
+  "modified_by": "Administrator",
+  "creation": "2026-12-08 14:33:45.810094",
+  "modified": "2026-12-08 14:33:45.810094",
+  "roles": [
+    {
+      "role": "Stores Inspector"
+    },
+    {
+      "role": "Stores Officer"
+    },
+    {
+      "role": "System Manager"
+    }
+  ]
+}
