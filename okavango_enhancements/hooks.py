@@ -391,3 +391,184 @@ doctype_js = {
     "Material Request": "public/js/material_request_status_console.js",
     "Stock Entry": "public/js/material_request_status_console.js",
 }
+
+# BEGIN OKAVANGO REPLACEMENT STOCK GUARD
+
+_replacement_guard = (
+    "okavango_enhancements.item_replacement."
+    "stock_guard.protect_managed_entry"
+)
+
+_replacement_events = doc_events.setdefault(
+    "Stock Entry", {}
+)
+
+for _replacement_event in (
+    "before_insert",
+    "validate",
+    "before_submit",
+    "before_cancel",
+    "before_update_after_submit",
+    "on_trash"
+):
+    _existing = _replacement_events.get(
+        _replacement_event, []
+    )
+
+    if isinstance(_existing, str):
+        _existing = [_existing]
+    else:
+        _existing = list(_existing)
+
+    if _replacement_guard not in _existing:
+        _existing.append(_replacement_guard)
+
+    _replacement_events[_replacement_event] = _existing
+
+# END OKAVANGO REPLACEMENT STOCK GUARD
+
+
+# BEGIN OKAVANGO REPLACEMENT FULFILMENT GUARD
+
+_fulfilment_hooks = {
+    "Sales Invoice": {
+        "validate": "protect_invoice",
+        "before_submit": "protect_invoice",
+        "before_cancel": "protect_invoice",
+        "before_update_after_submit": "protect_invoice",
+        "on_trash": "protect_invoice"
+    },
+    "Delivery Note": {
+        "before_submit": "protect_delivery"
+    },
+    "Stock Entry": {
+        "before_submit": "protect_unmanaged_stock_issue"
+    }
+}
+
+for _dt, _events in _fulfilment_hooks.items():
+
+    _target = doc_events.setdefault(_dt, {})
+
+    for _event, _function in _events.items():
+
+        _handler = (
+            "okavango_enhancements.item_replacement."
+            "fulfilment_guard." + _function
+        )
+
+        _handlers = _target.get(_event, [])
+
+        if isinstance(_handlers, str):
+            _handlers = [_handlers]
+        else:
+            _handlers = list(_handlers)
+
+        if _handler not in _handlers:
+            _handlers.append(_handler)
+
+        _target[_event] = _handlers
+
+# END OKAVANGO REPLACEMENT FULFILMENT GUARD
+
+
+# BEGIN REPLACEMENT COMPANY PERMISSIONS
+
+permission_query_conditions = globals().get(
+    "permission_query_conditions", {}
+)
+
+has_permission = globals().get(
+    "has_permission", {}
+)
+
+assert "Okavango Item Replacement" not in permission_query_conditions
+assert "Okavango Item Replacement" not in has_permission
+
+permission_query_conditions[
+    "Okavango Item Replacement"
+] = (
+    "okavango_enhancements.item_replacement."
+    "permissions.query_conditions"
+)
+
+has_permission[
+    "Okavango Item Replacement"
+] = (
+    "okavango_enhancements.item_replacement."
+    "permissions.has_permission"
+)
+
+# END REPLACEMENT COMPANY PERMISSIONS
+
+
+# BEGIN MANAGED STOCK ENTRY SECURITY
+
+assert "Stock Entry" not in permission_query_conditions
+assert "Stock Entry" not in has_permission
+
+permission_query_conditions["Stock Entry"] = (
+    "okavango_enhancements.item_replacement."
+    "permissions.stock_entry_query_conditions"
+)
+
+has_permission["Stock Entry"] = (
+    "okavango_enhancements.item_replacement."
+    "permissions.stock_entry_has_permission"
+)
+
+_share_events = doc_events.setdefault("DocShare", {})
+
+for _event in ("before_insert", "validate"):
+
+    _handler = (
+        "okavango_enhancements.item_replacement."
+        "permissions.protect_replacement_share"
+    )
+
+    _handlers = _share_events.get(_event, [])
+
+    if isinstance(_handlers, str):
+        _handlers = [_handlers]
+    else:
+        _handlers = list(_handlers)
+
+    if _handler not in _handlers:
+        _handlers.append(_handler)
+
+    _share_events[_event] = _handlers
+
+# END MANAGED STOCK ENTRY SECURITY
+
+
+# OKAVANGO_REPLACEMENT_DIRECT_UPDATE_GUARDS
+
+for _replacement_dt, _replacement_method in {
+    "Sales Invoice": "protect_invoice",
+    "Okavango Item Replacement": "protect_replacement",
+    "Stock Entry": "protect_stock_entry"
+}.items():
+
+    _replacement_events = doc_events.setdefault(
+        _replacement_dt, {}
+    )
+
+    _replacement_existing = _replacement_events.get(
+        "before_change", []
+    )
+
+    if isinstance(_replacement_existing, str):
+
+        _replacement_existing = [
+            _replacement_existing
+        ]
+
+    _replacement_guard = (
+        "okavango_enhancements.item_replacement."
+        "direct_update_guard." + _replacement_method
+    )
+
+    _replacement_events["before_change"] = (
+        list(_replacement_existing)
+        + [_replacement_guard]
+    )

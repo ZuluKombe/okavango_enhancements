@@ -1,0 +1,365 @@
+import math
+
+import frappe
+from frappe import _
+from frappe.utils import cint, now_datetime
+
+
+SETTINGS = "Okavango Item Replacement Settings"
+DOCTYPE = "Okavango Item Replacement"
+
+CUSTOMER_CARE_ROLES = {
+    "Customer Care Agent",
+    "Customer Care Shift Supervisor",
+}
+
+COMPANY_FIELDS = {
+    "Okavango Foods Limited": "enable_for_ofl",
+    "Okavango Catering Limited": "enable_for_ocl",
+}
+
+# Temporary development interlock.
+# Do not remove until dispatch and accounting
+# safeguards have been implemented and tested.
+DRAFT_FLOW_READY = True
+
+
+def feature_enabled(company):
+    settings = frappe.get_cached_doc(SETTINGS)
+    company_field = COMPANY_FIELDS.get(company)
+
+    return bool(
+        company_field
+        and cint(settings.enable_item_replacement)
+        and cint(settings.get(company_field))
+    )
+
+
+def authorised_customer_care():
+    from .permissions import has_replacement_customer_care
+
+    return has_replacement_customer_care()
+
+
+def require_customer_care():
+    if not authorised_customer_care():
+        frappe.throw(
+            _("Only authorised Customer Care users "
+              "can initiate replacements."),
+            frappe.PermissionError,
+        )
+
+
+def positive_qty(value):
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        frappe.throw(_("Invalid replacement quantity."))
+
+    if not math.isfinite(number) or number <= 0:
+        frappe.throw(
+            _("Replacement quantities must be positive.")
+        )
+
+    return number
+
+
+def get_invoice(invoice_name, for_update=False):
+    invoice = frappe.get_doc(
+        "Sales Invoice",
+        invoice_name,
+        for_update=for_update,
+    )
+
+    invoice.check_permission("read")
+
+    from .permissions import require_customer_care_company
+
+    require_customer_care_company(invoice.company)
+
+    if invoice.docstatus not in (0, 1):
+        frappe.throw(_("Cancelled invoices are not eligible."))
+
+    if cint(invoice.is_return):
+        frappe.throw(
+            _("Credit notes and return invoices "
+              "are not eligible.")
+        )
+
+    return invoice
+
+
+@frappe.whitelist()
+def can_request_replacement(sales_invoice):
+
+    if not DRAFT_FLOW_READY:
+        return {"allowed": False}
+
+    if not authorised_customer_care():
+        return {"allowed": False}
+
+    from . import admission
+
+    try:
+
+        invoice = get_invoice(sales_invoice)
+
+        if not feature_enabled(invoice.company):
+            return {"allowed": False}
+
+        if frappe.db.exists(DOCTYPE, {
+            "sales_invoice": invoice.name,
+            "docstatus": ["!=", 2],
+            "replacement_status": [
+                "not in", ["Rejected", "Cancelled"]
+            ]
+        }):
+            return {"allowed": False}
+
+        route = admission.validate_invoice(invoice)
+
+        return {
+            "allowed": True,
+            "stock_route": route
+        }
+
+    except (
+        frappe.ValidationError,
+        frappe.PermissionError,
+        frappe.DoesNotExistError
+    ):
+
+        frappe.clear_messages()
+
+        return {"allowed": False}
+
+
+
+@frappe.whitelist(methods=["POST"])
+def create_draft(
+    sales_invoice,
+    items,
+    reason,
+    customer_confirmed=0,
+    confirmation_reference=None,
+):
+    if not DRAFT_FLOW_READY:
+        frappe.throw(
+            _("Replacement draft creation is not yet enabled.")
+        )
+
+    require_customer_care()
+
+    if cint(customer_confirmed) != 1:
+        frappe.throw(
+            _("Customer acceptance must be confirmed.")
+        )
+
+    reason = str(reason or "").strip()
+    evidence = str(confirmation_reference or "").strip()
+
+    if not reason:
+        frappe.throw(_("A replacement reason is required."))
+
+    if not evidence:
+        frappe.throw(
+            _("Customer confirmation evidence is required.")
+        )
+
+    # Verify access before acquiring a transaction lock.
+    get_invoice(sales_invoice)
+
+    invoice = get_invoice(
+        sales_invoice, for_update=True
+    )
+
+    if not feature_enabled(invoice.company):
+        frappe.throw(
+            _("Item Replacement is disabled for this company.")
+        )
+
+    from . import admission, atomic_stock
+
+    route = admission.validate_invoice(invoice)
+
+    # Initial release: one active request per invoice.
+    # All affected items can be included in that request.
+    # OKAVANGO_REPLACEMENT_CONCURRENCY_V1
+    from pymysql.err import OperationalError
+
+    try:
+        existing = frappe.db.sql(
+            """
+            SELECT name
+            FROM `tabOkavango Item Replacement`
+            WHERE sales_invoice = %s
+              AND docstatus != 2
+              AND replacement_status NOT IN (
+                  'Rejected', 'Cancelled'
+              )
+            LIMIT 1
+            FOR UPDATE
+            """,
+            (invoice.name,),
+        )
+    except OperationalError as exc:
+        if exc.args and exc.args[0] == 1020:
+            frappe.throw(
+                _("Another transaction changed the replacement records. "
+                  "Refresh the invoice and check for an existing "
+                  "replacement request before trying again.")
+            )
+        raise
+
+    if existing:
+        frappe.throw(
+            _("An existing replacement request must "
+              "be resolved first.")
+        )
+
+    rows = (
+        frappe.parse_json(items)
+        if isinstance(items, str)
+        else items
+    )
+
+    if not isinstance(rows, list) or not rows:
+        frappe.throw(
+            _("Select at least one invoice item.")
+        )
+
+    if len(rows) > len(invoice.items):
+        frappe.throw(_("Invalid number of replacement rows."))
+
+    original_rows = {
+        row.name: row for row in invoice.items
+    }
+
+    seen = set()
+
+    replacement = frappe.new_doc(DOCTYPE)
+
+    replacement.sales_invoice = invoice.name
+    replacement.company = invoice.company
+    replacement.customer = invoice.customer
+    replacement.invoice_update_stock = cint(
+        invoice.update_stock
+    )
+
+    replacement.requested_by = frappe.session.user
+    replacement.confirmed_by = frappe.session.user
+    replacement.confirmed_on = now_datetime()
+    replacement.customer_confirmed = 1
+    replacement.confirmation_reference = evidence
+    replacement.replacement_reason = reason
+    replacement.replacement_status = "Pending Stores"
+
+    for row in rows:
+        if not isinstance(row, dict):
+            frappe.throw(_("Invalid replacement row."))
+
+        row_id = row.get("original_invoice_item")
+
+        if row_id not in original_rows:
+            frappe.throw(
+                _("Selected item does not belong "
+                  "to this invoice.")
+            )
+
+        if row_id in seen:
+            frappe.throw(_("Duplicate invoice item row."))
+
+        seen.add(row_id)
+
+        original = original_rows[row_id]
+
+        qty = positive_qty(row.get("qty_to_replace"))
+
+        if qty > float(original.qty):
+            frappe.throw(
+                _("Replacement quantity exceeds "
+                  "invoiced quantity.")
+            )
+
+        replacement_code = row.get("replacement_item")
+
+        if not replacement_code:
+            frappe.throw(_("Select a replacement item."))
+
+        if replacement_code == original.item_code:
+            frappe.throw(
+                _("Replacement item must differ "
+                  "from the original item.")
+            )
+
+        replacement_item = frappe.get_doc(
+            "Item", replacement_code
+        )
+        replacement_item.check_permission("read")
+
+        if (
+            cint(replacement_item.disabled)
+            or not cint(replacement_item.is_stock_item)
+            or not cint(replacement_item.is_sales_item)
+        ):
+            frappe.throw(
+                _("Replacement must be an active "
+                  "sellable stock item.")
+            )
+
+        original_is_stock = frappe.db.get_value(
+            "Item",
+            original.item_code,
+            "is_stock_item",
+        )
+
+        if not cint(original_is_stock):
+            frappe.throw(
+                _("Non-stock and bundled invoice items "
+                  "require separate handling.")
+            )
+
+        replacement_qty = positive_qty(
+            row.get("replacement_qty")
+        )
+
+        replacement.append("items", {
+            "original_invoice_item": original.name,
+            "original_item": original.item_code,
+            "original_warehouse": original.warehouse,
+            "original_qty": original.qty,
+            "original_uom": original.uom,
+            "qty_to_replace": qty,
+            "replacement_item": replacement_item.name,
+            "replacement_qty": replacement_qty,
+            "replacement_uom": replacement_item.stock_uom,
+        })
+
+    admission.validate_selection(replacement, invoice)
+
+    # Controlled creation path only.
+    # No payment, invoice or stock posting takes place.
+    with atomic_stock.posting_transaction():
+        frappe.flags.okavango_replacement_creation = True
+
+        try:
+            replacement.insert(ignore_permissions=True)
+
+            from .automatic_draft import create_linked_draft
+
+            draft_note = create_linked_draft(
+                replacement, invoice
+            )
+        finally:
+            frappe.flags.okavango_replacement_creation = False
+
+        admission.verify_created(replacement, route)
+
+    return {
+        "name": replacement.name,
+        "docstatus": replacement.docstatus,
+        "status": replacement.replacement_status,
+        "stock_entry": replacement.stock_entry,
+        "draft_note": draft_note,
+
+    }
