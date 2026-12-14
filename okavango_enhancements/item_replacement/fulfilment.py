@@ -258,11 +258,8 @@ def build_manifest(request, invoice, *, dispatch_verification=False):
         "Independent verification evidence missing."
     )
 
-    require(
-        len(request.items) == 1
-        and len(invoice.items) == 1,
-        "Multi-item fulfilment requires review."
-    )
+    from .selection import selected
+    selected(request, invoice)
 
     require(
         request.stock_accounting_currency == "ZMW"
@@ -510,16 +507,16 @@ def build_manifest(request, invoice, *, dispatch_verification=False):
         "Recorded stock accounting totals do not match."
     )
 
-    # Dispatch receives the actual replacement item,
-    # not the original invoiced item as a picking instruction.
+    from .selection import remaining_items
+    remaining = remaining_items(request, invoice)
 
     return {
-        "manifest_version": 1,
+        "manifest_version": 2 if remaining else 1,
         "replacement_request": request.name,
         "sales_invoice": invoice.name,
         "company": request.company,
         "customer": request.customer,
-        "items": [{
+        "items": remaining + [{
             "item_code": row.replacement_item,
             "qty": flt(row.verified_qty),
             "uom": row.replacement_uom,

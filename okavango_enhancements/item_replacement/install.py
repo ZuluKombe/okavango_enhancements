@@ -539,3 +539,24 @@ def install():
     require_master_off()
 
     return result
+
+
+def upgrade_invoice_picker():
+    """Upgrade only the known previous script, preserving local customisations."""
+    import hashlib
+    require_administrator()
+    require_master_off()
+    name = "Okavango - Invoice Item Replacement"
+    doc = frappe.get_doc("Client Script", name, for_update=True)
+    require(doc.dt == "Sales Invoice" and doc.view == "Form" and cint(doc.enabled),
+            "Expected an enabled Sales Invoice form script.")
+    source = Path(__file__).with_name("sales_invoice.js").read_text(encoding="utf-8")
+    if (doc.script or "").strip() == source.strip():
+        return "unchanged"
+    old = (doc.script or "").replace("\r\n", "\n").strip()
+    require(hashlib.sha256(old.encode()).hexdigest() ==
+            "121753d65ad61eaa319f0f30c2813cddf27acdedd9df243e191272369ac4d25c",
+            "Custom script differs. Review before upgrading.")
+    doc.script = source
+    doc.save()
+    return "updated"

@@ -84,16 +84,19 @@
                 },
                 {
                     fieldname: "items",
-                    label: __("Items to Replace"),
+                    label: __("Select one invoice line"),
+                    description: __("Replace Qty is the amount to remove from the selected line. The remaining quantity and other lines stay on the order."),
                     fieldtype: "Table",
                     reqd: 1,
                     in_place_edit: true,
-                    data: [],
+                    cannot_add_rows: true,
+                    cannot_delete_rows: true,
+                    data: [{}],
 
                     fields: [
                         {
                             fieldname: "original_row",
-                            label: __("Original Item"),
+                            label: __("Original Item (line and quantity)"),
                             fieldtype: "Select",
                             options: ["", ...Object.keys(
                                 originals
@@ -184,9 +187,9 @@
                     return;
                 }
 
-                if (!(values.items || []).length) {
+                if ((values.items || []).length !== 1) {
                     frappe.msgprint(
-                        __("Select at least one item.")
+                        __("Choose one original invoice line.")
                     );
                     return;
                 }

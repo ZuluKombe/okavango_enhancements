@@ -82,7 +82,7 @@ def plan_row(
     if (
         not all(math.isfinite(n) for n in numbers)
         or min(numbers) <= 0
-        or abs(requested - billed) > 0.000001
+        or requested > billed
         or abs(billed * conversion - stock_qty) > 0.000001
     ):
 
@@ -186,10 +186,16 @@ def plan_row(
 
         return route("VALUATION_REVIEW")
 
+    # Verify the full ledger above, then cost only the selected units.
+    from decimal import Decimal
+    units = float(Decimal(str(requested)) * Decimal(str(conversion)))
+    if not math.isfinite(units) or units <= 0 or units > restored_qty + 0.000001:
+        return route("QUANTITY_REVIEW")
+    units = restored_qty if requested == billed else units
     result.update({
-        "restore_qty": restored_qty,
+        "restore_qty": units,
         "stock_uom": row.get("stock_uom"),
-        "historical_stock_value": stock_value,
+        "historical_stock_value": stock_value * (units / restored_qty),
         "historical_unit_cost":
             stock_value / restored_qty,
         "restore_required": True,

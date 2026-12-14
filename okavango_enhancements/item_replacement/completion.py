@@ -50,20 +50,8 @@ def complete_replacement(request_name):
             "Unexpected replacement financial status."
         )
 
-        # Initial controlled route:
-        # Single-item, full-quantity replacements only.
-
-        submission.require(
-            len(invoice.items) == 1
-            and len(request.items) == 1,
-            "Multi-item replacement requires further review."
-        )
-
-        submission.require(
-            flt(request.items[0].qty_to_replace)
-                == flt(invoice.items[0].qty),
-            "Partial replacement requires further review."
-        )
+        from .selection import selected
+        selected(request, invoice)
 
         submission.require(
             not cint(invoice.update_stock)

@@ -14,7 +14,7 @@ SUPPORTED_ROUTES = {
 }
 
 
-def validate_invoice(invoice):
+def validate_invoice(invoice, row_id=None, quantity=None):
 
     require(
         invoice.docstatus == 1
@@ -48,15 +48,16 @@ def validate_invoice(invoice):
         "Invoice dispatch status requires separate review."
     )
 
-    require(
-        len(invoice.items) == 1,
-        "Multi-item invoices require separate review."
-    )
+    from .selection import find_line, validate_quantity
+    require(bool(invoice.items), "Invoice has no lines.")
+    row = find_line(invoice, row_id) if row_id is not None else None
+    require(row or quantity is None, "Choose an invoice line.")
+    qty = validate_quantity(row, quantity) if quantity is not None else None
 
     require(
         not frappe.db.count("Accounting Dimension")
         and not invoice.get("project")
-        and not invoice.items[0].get("project"),
+        and not any(line.get("project") for line in invoice.items),
         "Special accounting dimensions require review."
     )
 
@@ -71,35 +72,22 @@ def validate_invoice(invoice):
         "Unsupported inventory accounting configuration."
     )
 
-    row = invoice.items[0]
-
-    original_item = frappe.get_cached_doc(
-        "Item", row.item_code
-    )
-
-    require(
-        not cint(original_item.disabled)
-        and cint(original_item.is_stock_item)
-        and not cint(original_item.has_batch_no)
-        and not cint(original_item.has_serial_no),
-        "Original item requires separate stock review."
-    )
-
-    require(
-        bool(row.warehouse),
-        "Original warehouse is missing."
-    )
-
-    warehouse = frappe.get_cached_doc(
-        "Warehouse", row.warehouse
-    )
-
-    require(
-        warehouse.company == invoice.company
-        and not cint(warehouse.disabled)
-        and not cint(warehouse.is_group),
-        "Original warehouse requires company stock review."
-    )
+    # The handover covers the whole order. Check all lines, even unchanged ones.
+    for line in invoice.items:
+        validate_quantity(line, line.qty)
+        item = frappe.get_cached_doc("Item", line.item_code)
+        require(
+            not cint(item.disabled) and cint(item.is_stock_item)
+            and not cint(item.has_batch_no) and not cint(item.has_serial_no)
+            and flt(line.qty) > 0 and line.warehouse,
+            "Original item or warehouse requires separate stock review."
+        )
+        warehouse = frappe.get_cached_doc("Warehouse", line.warehouse)
+        require(
+            warehouse.company == invoice.company and not cint(warehouse.disabled)
+            and not cint(warehouse.is_group),
+            "Original warehouse requires company stock review."
+        )
 
     require(
         not frappe.db.exists(
@@ -116,40 +104,31 @@ def validate_invoice(invoice):
     # These assumptions do not constitute physical
     # stock verification or customer handover evidence.
 
-    plan = stock_correction.inspect_plan(
-        invoice.name,
-        row.name,
-        "NOT_DISPATCHED",
-        "PRESENT",
-        flt(row.qty)
-    )
-
-    require(
-        plan["route"] in SUPPORTED_ROUTES,
-        "Original stock movement requires review: "
-        + plan["route"]
-    )
-
-    return plan["route"]
+    from . import movement
+    evidence = movement.inspect_invoice(invoice.name)
+    plans = {}
+    for entry in evidence["items"]:
+        key = entry["invoice_item_row"]
+        line = find_line(invoice, key)
+        amount = qty if qty is not None and key == row.name else line.qty
+        current = stock_correction.plan_row(
+            evidence, entry, "NOT_DISPATCHED", "PRESENT", amount
+        )
+        require(current["route"] in SUPPORTED_ROUTES,
+                "Original stock movement requires review: " + current["route"])
+        plans[key] = current
+    require(set(plans) == {r.name for r in invoice.items},
+            "Incomplete stock movement evidence.")
+    routes = {p["route"] for p in plans.values()}
+    require(len(routes) == 1, "Mixed stock routes require review.")
+    return routes.pop()
 
 
 def validate_selection(request, invoice):
 
-    require(
-        len(request.items) == 1,
-        "Only one replacement row is currently supported."
-    )
-
+    from .selection import selected
+    original = selected(request, invoice)
     row = request.items[0]
-    original = invoice.items[0]
-
-    require(
-        row.original_invoice_item == original.name
-        and abs(
-            flt(row.qty_to_replace) - flt(original.qty)
-        ) < 0.000001,
-        "Partial original item replacement requires review."
-    )
 
     item = frappe.get_cached_doc(
         "Item", row.replacement_item

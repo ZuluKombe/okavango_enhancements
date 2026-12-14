@@ -16,10 +16,8 @@ require = submission.require
 
 def original_accounting(invoice, plan):
 
-    require(
-        len(invoice.items) == 1,
-        "Multi-item accounting requires review."
-    )
+    from .selection import find_line
+    original = find_line(invoice, plan["original_invoice_item"])
 
     company = frappe.get_doc("Company", invoice.company)
 
@@ -74,29 +72,55 @@ def original_accounting(invoice, plan):
         ):
             inventory.append(row)
 
-    require(
-        len(expense) == 1 and len(inventory) == 1,
-        "Original stock accounting is ambiguous."
-    )
+    # GL can be consolidated. Reconcile the complete original voucher by
+    # account and cost centre before attributing any cost to the selection.
+    from collections import defaultdict
+    from . import movement
+    evidence = movement.inspect_invoice(invoice.name)
+    lines = {r.name: r for r in invoice.items}
+    expected_expense = defaultdict(float)
+    expected_stock = defaultdict(float)
+    seen = set()
+    for entry in evidence["items"]:
+        key = entry["invoice_item_row"]
+        require(key in lines and key not in seen, "Ambiguous invoice line.")
+        seen.add(key)
+        line = lines[key]
+        full = stock_correction.plan_row(
+            evidence, entry, "NOT_DISPATCHED", "PRESENT", line.qty
+        )
+        require(full["route"] == "RESTORE_ORIGINAL_AND_ISSUE_REPLACEMENT",
+                "Original stock ledger requires review.")
+        warehouse = frappe.get_cached_doc("Warehouse", line.warehouse)
+        account = warehouse.get("account") or company.default_inventory_account
+        require(account and line.cost_center and line.expense_account,
+                "Missing accounting allocation.")
+        amount = full["historical_stock_value"]
+        expected_expense[line.expense_account, line.cost_center] += amount
+        expected_stock[account] += amount
+        if key == original.name:
+            selected_account = account
+            require(0 < plan["historical_stock_value"] <= amount + 0.000001
+                    and abs(plan["historical_unit_cost"] - full["historical_unit_cost"]) < 0.000001
+                    and abs(plan["historical_unit_cost"] * plan["restore_qty"]
+                            - plan["historical_stock_value"]) < 0.000001,
+                    "Selected valuation differs from the original ledger.")
+    require(seen == set(lines), "Incomplete original ledger.")
 
+    def reconcile(rows, expected, key, field):
+        observed = defaultdict(float)
+        for row in rows:
+            observed[key(row)] += flt(row.get(field))
+        require(observed.keys() == expected.keys() and all(
+            abs(observed[k] - expected[k]) < 0.005 for k in expected
+        ), "Original GL and Stock Ledger values differ.")
+
+    reconcile(expense, expected_expense, lambda e: (e.account, e.cost_center), "debit")
+    reconcile(inventory, expected_stock, lambda e: e.account, "credit")
+    expense = [e for e in expense if e.account == original.expense_account
+               and e.cost_center == original.cost_center]
+    inventory = [e for e in inventory if e.account == selected_account]
     cost = flt(plan["historical_stock_value"])
-
-    require(
-        abs(flt(expense[0].debit) - cost) < 0.005
-        and abs(flt(inventory[0].credit) - cost) < 0.005,
-        "Original GL and Stock Ledger values differ."
-    )
-
-    require(
-        expense[0].account == invoice.items[0].expense_account,
-        "Original expense account mismatch."
-    )
-
-    require(
-        expense[0].cost_center
-        and expense[0].cost_center == invoice.items[0].cost_center,
-        "Original cost center mismatch."
-    )
 
     for row in [expense[0], inventory[0]]:
 
@@ -126,8 +150,7 @@ def original_accounting(invoice, plan):
         "cost_center": expense[0].cost_center,
         "historical_value": cost,
         "original_gl_entries": [
-            expense[0].name,
-            inventory[0].name
+            entry.name for entry in expense + inventory
         ]
     }
 
@@ -225,24 +248,9 @@ def prepare_restoration(request_name):
         "Invoice requires separate exception review."
     )
 
-    require(
-        len(request.items) == 1
-        and len(invoice.items) == 1,
-        "Only single-item full replacements are supported."
-    )
-
+    from .selection import selected
+    original = selected(request, invoice)
     row = request.items[0]
-    original = invoice.items[0]
-
-    require(
-        row.original_invoice_item == original.name
-        and row.original_item == original.item_code
-        and row.original_warehouse == original.warehouse
-        and row.original_uom == original.uom
-        and flt(row.original_qty) == flt(original.qty)
-        and flt(row.qty_to_replace) == flt(original.qty),
-        "Original invoice item details have changed."
-    )
 
     require(
         row.dispatch_state == "NOT_DISPATCHED"

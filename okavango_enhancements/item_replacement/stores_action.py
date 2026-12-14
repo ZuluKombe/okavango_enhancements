@@ -72,11 +72,8 @@ def select_route(request, invoice):
         "Existing financial assessment requires review."
     )
 
-    require(
-        len(request.items) == 1
-        and len(invoice.items) == 1,
-        "Multi-item replacements require review."
-    )
+    from .selection import selected
+    selected(request, invoice)
 
     require(
         not request.original_stock_restoration

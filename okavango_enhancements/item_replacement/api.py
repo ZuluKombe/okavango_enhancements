@@ -180,10 +180,7 @@ def create_draft(
 
     from . import admission, atomic_stock
 
-    route = admission.validate_invoice(invoice)
-
-    # Initial release: one active request per invoice.
-    # All affected items can be included in that request.
+    # Serialize requests at invoice level as before.
     # OKAVANGO_REPLACEMENT_CONCURRENCY_V1
     from pymysql.err import OperationalError
 
@@ -228,8 +225,8 @@ def create_draft(
             _("Select at least one invoice item.")
         )
 
-    if len(rows) > len(invoice.items):
-        frappe.throw(_("Invalid number of replacement rows."))
+    if len(rows) != 1:
+        frappe.throw(_("Select one invoice row per request."))
 
     original_rows = {
         row.name: row for row in invoice.items
@@ -281,6 +278,7 @@ def create_draft(
                   "invoiced quantity.")
             )
 
+        route = admission.validate_invoice(invoice, row_id, qty)
         replacement_code = row.get("replacement_item")
 
         if not replacement_code:
