@@ -159,48 +159,8 @@ def validate_selection(request, invoice):
             "Replacement quantity must be a whole number."
         )
 
-    # Conservative pilot: check replacement availability
-    # in the original invoice's warehouse.
-    # Stores will verify and lock stock again before posting.
-
-    position = frappe.db.get_value(
-        "Bin",
-        {
-            "item_code": item.name,
-            "warehouse": original.warehouse
-        },
-        [
-            "actual_qty",
-            "reserved_qty",
-            "valuation_rate",
-            "stock_value"
-        ],
-        as_dict=True
-    )
-
-    require(
-        bool(position),
-        "Replacement stock is unavailable in the original warehouse."
-    )
-
-    actual = flt(position.actual_qty)
-    reserved = flt(position.reserved_qty)
-    valuation = flt(position.valuation_rate)
-    value = flt(position.stock_value)
-
-    require(
-        all(math.isfinite(n) for n in [
-            actual, reserved, valuation, value
-        ])
-        and valuation > 0
-        and value > 0,
-        "Replacement stock valuation requires review."
-    )
-
-    require(
-        actual - max(reserved, 0) >= qty,
-        "Insufficient unreserved replacement stock."
-    )
+    from .warehouse_choice import check_candidate
+    check_candidate(item, qty, invoice, original)
 
 
 def verify_created(request, route):

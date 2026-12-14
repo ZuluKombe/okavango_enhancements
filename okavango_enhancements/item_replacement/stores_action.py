@@ -365,6 +365,9 @@ def complete_stock_replacement(
 
         from .order_delivery import check_open
         check_open(invoice, lock=True)
+        from .warehouse_choice import check_choice
+        require(len(request.items) == 1, "Expected one replacement line.")
+        check_choice(request, request.items[0], lock=True)
         route = select_route(request, invoice)
 
         from . import posting_integrity

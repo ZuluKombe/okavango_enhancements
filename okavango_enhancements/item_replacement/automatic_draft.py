@@ -86,18 +86,10 @@ def prepare_automatic_draft(request, invoice):
 
         item = frappe.get_doc("Item", row.replacement_item)
 
-        defaults = [
-            default for default in item.item_defaults
-            if default.company == invoice.company
-        ]
-
-        if len(defaults) != 1:
-            return None, "Stores must select a source warehouse."
-
-        warehouse = defaults[0].default_warehouse
-
-        if not warehouse:
-            return None, "Stores must select a source warehouse."
+        from .warehouse_choice import check_candidate
+        from .selection import selected
+        warehouse = check_candidate(item, flt(row.replacement_qty), invoice,
+                                    selected(request, invoice))
 
         qty = flt(row.replacement_qty)
 

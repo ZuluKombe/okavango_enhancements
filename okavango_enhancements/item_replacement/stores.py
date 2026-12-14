@@ -189,6 +189,9 @@ def validate_store_draft(doc):
 
     for row in doc.items:
         old = old_rows[row.name]
+        if (doc.stock_entry and (row.replacement_warehouse or "") != (old.replacement_warehouse or "")
+                and frappe.flags.get("okavango_source_request") is not doc):
+            frappe.throw(_("Use Save Source Warehouse on the linked draft Stock Entry."))
 
         for field in LOCKED_ITEM_FIELDS:
             if row.get(field) != old.get(field):
@@ -264,17 +267,8 @@ def validate_store_draft(doc):
 
         key = (row.replacement_item, warehouse_name)
 
-        if key not in stock_cache:
-            stock_cache[key] = flt(
-                frappe.db.get_value(
-                    "Bin",
-                    {
-                        "item_code": row.replacement_item,
-                        "warehouse": warehouse_name,
-                    },
-                    "actual_qty",
-                )
-            )
+        from .warehouse_choice import check_choice
+        stock_cache[key] = check_choice(doc, row)
 
         row.available_stock = stock_cache[key]
 

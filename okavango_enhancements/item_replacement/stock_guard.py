@@ -76,6 +76,12 @@ def protect_managed_entry(doc, method=None):
     ):
         return
 
+    if (method == "validate" and not doc.is_new() and doc.docstatus == 0
+            and frappe.flags.get("okavango_source_entry") is doc
+            and doc.get(LINK_FIELD) and doc.stock_entry_type == "Replacements"
+            and doc.purpose == "Material Issue" and api.feature_enabled(doc.company)):
+        return
+
     from . import planner, submission, automatic_draft
 
     context = frappe.flags.get(
