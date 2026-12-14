@@ -55,7 +55,9 @@
                                 "Confirm that the physical stock and " +
                                 "replacement quantities have been verified. " +
                                 "The system will post the required stock " +
-                                "transactions without changing the original bill."
+                                "transactions without changing the original bill. " +
+                                "If original goods still need issuing, review and submit " +
+                                "the remaining Delivery Note separately before dispatch."
                             ),
                             async () => {
 
@@ -100,6 +102,11 @@
                                         }, 7);
 
                                         await frm.reload_doc();
+                                        if (result.message.remaining_delivery_note) {
+                                            frappe.msgprint(__("Review and submit Delivery Note {0} for the remaining original goods before dispatch.", [
+                                                frappe.utils.escape_html(result.message.remaining_delivery_note)
+                                            ]));
+                                        }
                                     }
 
                                 } finally {

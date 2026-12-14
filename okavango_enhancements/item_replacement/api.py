@@ -105,7 +105,7 @@ def can_request_replacement(sales_invoice):
         invoice = get_invoice(sales_invoice)
 
         if not feature_enabled(invoice.company):
-            return {"allowed": False}
+            return {"allowed": False, "reason": "Replacement is disabled for this company."}
 
         if frappe.db.exists(DOCTYPE, {
             "sales_invoice": invoice.name,
@@ -114,9 +114,13 @@ def can_request_replacement(sales_invoice):
                 "not in", ["Rejected", "Cancelled"]
             ]
         }):
-            return {"allowed": False}
+            return {"allowed": False, "reason": "An existing replacement already covers this invoice."}
 
-        route = admission.validate_invoice(invoice)
+        try:
+            route = admission.validate_invoice(invoice)
+        except frappe.ValidationError as exc:
+            frappe.clear_messages()
+            return {"allowed": False, "reason": str(exc)[:240]}
 
         return {
             "allowed": True,
@@ -180,6 +184,8 @@ def create_draft(
 
     from . import admission, atomic_stock
 
+    from .order_delivery import check_open
+    check_open(invoice, lock=True)
     # Serialize requests at invoice level as before.
     # OKAVANGO_REPLACEMENT_CONCURRENCY_V1
     from pymysql.err import OperationalError

@@ -370,7 +370,9 @@
             } else {
                 frappe.msgprint({
                     title: __("Replacement Not Available"),
-                    message: __(
+                    message: response.message && response.message.reason
+                        ? frappe.utils.escape_html(response.message.reason)
+                        : __(
                         "A replacement cannot be initiated for " +
                         "this invoice. An existing request, " +
                         "company configuration, user permission " +

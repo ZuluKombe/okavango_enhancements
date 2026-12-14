@@ -439,7 +439,11 @@ _fulfilment_hooks = {
         "on_trash": "protect_invoice"
     },
     "Delivery Note": {
-        "before_submit": "protect_delivery"
+        "before_save": "protect_delivery",
+        "before_submit": "protect_delivery",
+        "on_submit": "protect_delivery",
+        "before_cancel": "protect_delivery",
+        "on_trash": "protect_delivery"
     },
     "Stock Entry": {
         "before_submit": "protect_unmanaged_stock_issue"

@@ -560,3 +560,27 @@ def upgrade_invoice_picker():
     doc.script = source
     doc.save()
     return "updated"
+
+
+def upgrade_order_delivery():
+    """Refresh both known V1 scripts together. Stop on local customisations."""
+    import hashlib
+    require_administrator()
+    require_master_off()
+    hashes = ['c47bee0f39f6c1c7e22d97a3dec028de956fb4d442cfe707037b93dc2c6cbad6', 'ae0fb6b9a5f607681ae34cda8b70496948ac4e9d7954cd803ecdb1eaf7473f13']
+    updates = []
+    for (name, dt, filename), digest in zip(SCRIPTS[:2], hashes):
+        doc = frappe.get_doc("Client Script", name, for_update=True)
+        require(doc.dt == dt and doc.view == "Form" and cint(doc.enabled),
+                f"Expected an enabled form script: {name}")
+        current = (doc.script or "").replace("\r\n", "\n").strip()
+        source = Path(__file__).with_name(filename).read_text(encoding="utf-8")
+        if current == source.strip():
+            continue
+        require(hashlib.sha256(current.encode()).hexdigest() == digest,
+                f"Unexpected local changes to {name}. Review before upgrading.")
+        updates.append((doc, source))
+    for doc, source in updates:
+        doc.script = source
+        doc.save()
+    return {"updated": [d.name for d, _ in updates], "check": preflight()}

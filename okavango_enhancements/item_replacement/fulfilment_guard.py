@@ -187,9 +187,23 @@ def invoice_names_for_delivery(doc):
 
 def protect_delivery(doc, method=None):
 
-    require_clear(
-        invoice_names_for_delivery(doc)
-    )
+    if method == "before_save" and frappe.flags.get("replacement_remaining_draft") is doc:
+        return
+    names = invoice_names_for_delivery(doc)
+    old = doc.get_doc_before_save()
+    if old:
+        names.update(invoice_names_for_delivery(old))
+    active = active_requests(names)
+    if not active:
+        return
+    from .order_delivery import guard_note, recorded_note
+    if method in ("before_cancel", "on_trash"):
+        for item in active:
+            request = frappe.get_doc(REQUEST, item.name)
+            if recorded_note(request) == doc.name:
+                frappe.throw(_("Resolve the linked replacement before removing this Delivery Note."))
+        return
+    guard_note(doc, method, active)
 
 
 def protect_unmanaged_stock_issue(doc, method=None):

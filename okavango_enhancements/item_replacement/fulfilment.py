@@ -295,13 +295,25 @@ def build_manifest(request, invoice, *, dispatch_verification=False):
         "Physical replacement evidence incomplete."
     )
 
-    plan = stock_correction.inspect_plan(
-        invoice.name,
-        row.original_invoice_item,
-        row.dispatch_state,
-        row.original_physical_stock_state,
-        row.qty_to_replace
-    )
+    if not cint(invoice.update_stock):
+        from . import movement
+        evidence = movement.inspect_invoice(invoice.name, residual_request=request)
+        plans = {
+            line["invoice_item_row"]: stock_correction.plan_row(
+                evidence, line, row.dispatch_state, row.original_physical_stock_state,
+                row.qty_to_replace if line["invoice_item_row"] == row.original_invoice_item
+                else line["invoice_qty"]
+            ) for line in evidence["items"]
+        }
+        require(set(plans) == {r.name for r in invoice.items} and
+                all(p["route"] == "REPLACEMENT_ISSUE_ONLY" for p in plans.values()),
+                "Original stock evidence changed. Refer to Stores.")
+        plan = plans[row.original_invoice_item]
+    else:
+        plan = stock_correction.inspect_plan(
+            invoice.name, row.original_invoice_item, row.dispatch_state,
+            row.original_physical_stock_state, row.qty_to_replace
+        )
 
     route = request.stock_correction_route
 
@@ -511,6 +523,8 @@ def build_manifest(request, invoice, *, dispatch_verification=False):
     remaining = remaining_items(request, invoice)
 
     return {
+        **({"remaining_delivery_note": recorded["remaining_delivery_note"]}
+           if recorded.get("remaining_delivery_note") else {}),
         "manifest_version": 2 if remaining else 1,
         "replacement_request": request.name,
         "sales_invoice": invoice.name,

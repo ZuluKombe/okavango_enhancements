@@ -238,6 +238,7 @@ def complete_issue_only(request, invoice):
         "Replacement accounting settings incomplete."
     )
 
+    from .order_delivery import prepare_draft
     result = completion.complete_replacement(
         request.name
     )
@@ -256,6 +257,7 @@ def complete_issue_only(request, invoice):
         center
     )
 
+    delivery_note = prepare_draft(invoice, request)
     frappe.db.set_value(
         api.DOCTYPE,
         request.name,
@@ -270,6 +272,7 @@ def complete_issue_only(request, invoice):
             "net_stock_expense_change":
                 evidence["value"],
             "stock_posting_evidence": json.dumps({
+                "remaining_delivery_note": delivery_note,
                 "restoration": None,
                 "replacement": evidence,
                 "completed_by": frappe.session.user
@@ -281,6 +284,7 @@ def complete_issue_only(request, invoice):
     return {
         "request": request.name,
         "stock_entry": entry.name,
+        "remaining_delivery_note": delivery_note,
         "original_stock_restoration": None,
         "replacement_status": "Completed",
         "net_stock_expense_change": evidence["value"]
@@ -359,6 +363,8 @@ def complete_stock_replacement(
             "Special accounting dimensions require review."
         )
 
+        from .order_delivery import check_open
+        check_open(invoice, lock=True)
         route = select_route(request, invoice)
 
         from . import posting_integrity

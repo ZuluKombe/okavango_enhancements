@@ -123,7 +123,7 @@ def get_delivery_evidence(invoice):
     return list(found.values())
 
 
-def inspect_invoice(invoice_name, row_ids=None):
+def inspect_invoice(invoice_name, row_ids=None, *, residual_request=None):
 
     # Internal read-only service.
     # Not exposed as a whitelisted API.
@@ -164,6 +164,14 @@ def inspect_invoice(invoice_name, row_ids=None):
         ].append(entry)
 
     delivery_rows = get_delivery_evidence(invoice)
+    from . import order_delivery
+    if residual_request is not None:
+        order_delivery.require(residual_request.sales_invoice == invoice.name,
+                               "Replacement invoice mismatch.")
+        approved = order_delivery.verify_residual(invoice, residual_request)
+        delivery_rows = [r for r in delivery_rows if r.parent != approved]
+    else:
+        order_delivery.check_open(invoice)
 
     delivery_names = sorted({
         row.parent
@@ -356,8 +364,6 @@ def inspect_invoice(invoice_name, row_ids=None):
         ):
             flags.append("BATCH_OR_SERIAL_ITEM")
 
-        if row.get("sales_order"):
-            flags.append("LINKED_SALES_ORDER")
 
         if ambiguous_deliveries:
             flags.append("AMBIGUOUS_DELIVERY_LINK")
