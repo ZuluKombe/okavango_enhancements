@@ -52,6 +52,13 @@ class Flow(unittest.TestCase):
         rules.validate_rows(self.note, self.inv, self.expected)
         self.assertEqual(self.inv.items[0].qty, 2)
 
+    def test_invoice_time_on_remaining_note(self):
+        self.inv.custom_actual_delivery_time = "2026-12-11 09:00:00"
+        rules.validate_rows(self.note, self.inv, self.expected)
+        self.inv.custom_order_status = "Picked Up"
+        with self.assertRaises(ValueError):
+            rules.validate_rows(self.note, self.inv, self.expected)
+
     def test_empty_remaining(self):
         self.inv.items = self.inv.items[:1]
         self.req.items[0].qty_to_replace = 2

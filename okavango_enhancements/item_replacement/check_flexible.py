@@ -80,9 +80,38 @@ class Flexible(unittest.TestCase):
 
     def test_loyalty(self):
         self.invoice.loyalty_program = "Test"
+        self.f.get_all = Mock(return_value=[])
         self.assertTrue(v.admission.loyalty_clear(self.invoice))
-        self.f.db.exists = lambda *a: True
+        self.f.get_all = Mock(return_value=[{"loyalty_points": 7}])
         self.assertFalse(v.admission.loyalty_clear(self.invoice))
+
+    def test_zero_entry(self):
+        self.invoice.loyalty_program = "Proper Mbasela"
+        self.f.get_all = Mock(return_value=[{"loyalty_points": 0}])
+        self.assertTrue(v.admission.loyalty_clear(self.invoice))
+        self.assertEqual(self.f.get_all.call_args.kwargs["filters"],
+                         {"invoice": "SI", "docstatus": ["!=", 2]})
+
+    def test_offsetting_or_incomplete_entries(self):
+        self.invoice.loyalty_program = "Rewards"
+        for amounts in ([5, -5], [-1], [None], [0, 1]):
+            self.f.get_all = Mock(return_value=[{"loyalty_points": n} for n in amounts])
+            self.assertFalse(v.admission.loyalty_clear(self.invoice))
+
+    def test_redemption_with_zero_entry(self):
+        self.invoice.redeem_loyalty_points = 1
+        self.invoice.loyalty_program = "Rewards"
+        self.f.get_all = Mock(return_value=[{"loyalty_points": 0}])
+        self.assertFalse(v.admission.loyalty_clear(self.invoice))
+
+    def test_other_company_with_actual_time(self):
+        self.invoice.company = "Okavango Catering Limited"
+        self.invoice.docstatus = 1
+        self.invoice.is_return = self.invoice.is_pos = 0
+        self.invoice.custom_order_status = "Ordered"
+        self.invoice.custom_actual_delivery_time = "2026-12-12 06:00:00"
+        with self.assertRaisesRegex(ValueError, "Actual Delivery Time"):
+            v.admission.validate_invoice(self.invoice)
 
     def test_service_exclusion(self):
         self.invoice.items.append(R(name="svc", item_code="Fee", warehouse=None, qty=1))

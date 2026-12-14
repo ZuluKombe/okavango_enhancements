@@ -1,3 +1,4 @@
+from .delivery_time import time_requires_review
 import math
 
 from frappe.utils import flt, cint
@@ -48,7 +49,7 @@ def plan_row(
 
         return route("DISPATCH_VERIFICATION_REQUIRED")
 
-    if invoice.get("actual_delivery_time"):
+    if time_requires_review(invoice.get("company"), invoice.get("actual_delivery_time")):
 
         return route("DELIVERY_EVIDENCE_REVIEW")
 

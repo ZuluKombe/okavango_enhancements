@@ -1,4 +1,5 @@
 import frappe
+from .delivery_time import time_requires_review
 
 from frappe import _
 from frappe.utils import cint, flt
@@ -23,7 +24,7 @@ def eligible_movement(evidence):
     if evidence["docstatus"] != 1:
         return False
 
-    if evidence.get("actual_delivery_time"):
+    if time_requires_review(evidence.get("company"), evidence.get("actual_delivery_time")):
         return False
 
     if evidence.get("order_status") not in (

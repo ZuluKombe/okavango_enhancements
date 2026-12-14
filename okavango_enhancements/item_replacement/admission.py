@@ -1,6 +1,7 @@
 
 import math
 import frappe
+from .delivery_time import time_requires_review
 
 from frappe.utils import cint, flt
 
@@ -28,12 +29,8 @@ def validate_invoice(invoice, row_id=None, quantity=None, previous=None):
         "Fiscal invoice requires separate review."
     )
 
-    require(
-        loyalty_clear(invoice)
-        and not cint(invoice.get("redeem_loyalty_points"))
-        and not flt(invoice.get("loyalty_amount")),
-        "Loyalty transaction requires separate review."
-    )
+    require(loyalty_clear(invoice),
+            "Loyalty redemption or a non-zero or incomplete points record requires review.")
 
     require(
         not cint(invoice.is_pos),
@@ -43,9 +40,13 @@ def validate_invoice(invoice, row_id=None, quantity=None, previous=None):
     require(
         invoice.custom_order_status in (
             "Ordered", "Delayed", "Ready"
-        )
-        and not invoice.custom_actual_delivery_time,
-        "Invoice dispatch status requires separate review."
+        ),
+        f"Order status {invoice.custom_order_status or 'unset'} requires dispatch review."
+    )
+    require(
+        not time_requires_review(invoice.company, invoice.custom_actual_delivery_time),
+        f"Actual Delivery Time is recorded as {invoice.custom_actual_delivery_time}. "
+        "Confirm handover with Dispatch before requesting a replacement."
     )
 
     from .selection import find_line, validate_quantity
@@ -222,6 +223,12 @@ def loyalty_clear(invoice):
         return False
     if not invoice.get("loyalty_program"):
         return True
-    return bool(invoice.get("name")) and not frappe.db.exists("Loyalty Point Entry", {
-        "invoice": invoice.name, "docstatus": ["!=", 2]
-    })
+    if not invoice.get("name"):
+        return False
+    # Inspect each entry. An earn and redemption must never cancel each other out.
+    entries = frappe.get_all(
+        "Loyalty Point Entry",
+        filters={"invoice": invoice.name, "docstatus": ["!=", 2]},
+        fields=["loyalty_points"], limit_page_length=0,
+    )
+    return all(row.get("loyalty_points") == 0 for row in entries)

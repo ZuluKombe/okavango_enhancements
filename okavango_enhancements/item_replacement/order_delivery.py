@@ -4,6 +4,7 @@ import json
 import math
 
 import frappe
+from .delivery_time import time_requires_review
 from frappe.utils import cint, flt
 
 
@@ -109,7 +110,7 @@ def validate_rows(note, invoice, expected):
             and note.company == invoice.company and note.customer == invoice.customer
             and not note.get("packed_items") and not note.get("return_against")
             and not note.get("is_subcontracted") and not note.get("amended_from")
-            and not invoice.custom_actual_delivery_time
+            and not time_requires_review(invoice.company, invoice.custom_actual_delivery_time)
             and invoice.custom_order_status in ("Ordered", "Delayed", "Ready"),
             "Delivery Note identity or dispatch state requires review.")
     lines = {r.name: r for r in invoice.items}

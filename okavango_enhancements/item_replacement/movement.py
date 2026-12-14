@@ -1,6 +1,7 @@
 from collections import defaultdict
 
 import frappe
+from .delivery_time import time_requires_review
 from frappe import _
 from frappe.utils import cint, flt
 
@@ -418,7 +419,7 @@ def inspect_invoice(invoice_name, row_ids=None, *, residual_request=None):
         ):
             flags.append("DRAFT_WITH_STOCK_MOVEMENT")
 
-        if invoice.get("custom_actual_delivery_time"):
+        if time_requires_review(invoice.company, invoice.get("custom_actual_delivery_time")):
             flags.append("ACTUAL_DELIVERY_TIME_RECORDED")
 
         results.append({

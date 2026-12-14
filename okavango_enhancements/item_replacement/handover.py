@@ -3,6 +3,7 @@ import json
 from copy import deepcopy
 
 import frappe
+from .delivery_time import time_requires_review
 
 from frappe.utils import now_datetime, get_datetime
 
@@ -325,7 +326,7 @@ def sync_invoice_status(
         and invoice.custom_order_status in (
             "Ordered", "Delayed", "Ready"
         )
-        and not invoice.custom_actual_delivery_time,
+        and not time_requires_review(invoice.company, invoice.custom_actual_delivery_time),
         "Original invoice dispatch state requires review."
     )
 

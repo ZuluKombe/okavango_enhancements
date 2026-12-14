@@ -1,4 +1,5 @@
 import frappe
+from .delivery_time import time_requires_review
 
 from frappe.utils import cint, get_datetime, now_datetime
 
@@ -59,7 +60,7 @@ def validate_pending(request, invoice):
         invoice.custom_order_status in (
             "Ordered", "Delayed", "Ready"
         )
-        and not invoice.custom_actual_delivery_time,
+        and not time_requires_review(invoice.company, invoice.custom_actual_delivery_time),
         "Existing dispatch activity requires review."
     )
 

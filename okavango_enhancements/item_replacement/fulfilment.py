@@ -1,6 +1,7 @@
 import json
 
 import frappe
+from .delivery_time import time_requires_review
 from .admission import loyalty_clear
 
 from frappe.utils import cint, flt, now_datetime, get_datetime
@@ -229,7 +230,7 @@ def build_manifest(request, invoice, *, dispatch_verification=False):
         invoice.custom_order_status in (
             "Ordered", "Delayed", "Ready"
         )
-        and not invoice.custom_actual_delivery_time,
+        and not time_requires_review(invoice.company, invoice.custom_actual_delivery_time),
         "Existing dispatch activity requires review."
     )
 

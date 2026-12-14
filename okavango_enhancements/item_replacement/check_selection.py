@@ -73,7 +73,7 @@ class SelectionChecks(unittest.TestCase):
         frappe.db.exists = lambda *args: False
         frappe.get_cached_doc = frappe.get_doc = lambda dt, name: Record(
             disabled=0, is_stock_item=1, has_batch_no=0, has_serial_no=0,
-            company="OFL", is_group=0, account="Stock", default_currency="ZMW",
+            company=self.inv.company, is_group=0, account="Stock", default_currency="ZMW",
             enable_perpetual_inventory=1, root_type="Expense" if name=="COGS" else "Asset",
             account_type="Stock" if name=="Stock" else "")
         self.gl = [Record(name="1", account="COGS", debit=120, credit=0, cost_center="C", company="OFL"),
@@ -117,6 +117,23 @@ class SelectionChecks(unittest.TestCase):
                        invoice_ledger_entries=[], invoice_stock_deducted=0)
         self.assertEqual(admission.validate_invoice(self.inv, "second", 3), "REPLACEMENT_ISSUE_ONLY")
         self.assertEqual(self.plan()["restore_qty"], 0)
+
+    def test_ofl_invoice_time(self):
+        self.inv.company = self.ev["company"] = "Okavango Foods Limited"
+        self.inv.custom_actual_delivery_time = self.ev["actual_delivery_time"] = "2026-12-12 06:00:00"
+        self.inv.custom_order_status = self.ev["order_status"] = "Ordered"
+        self.test_issue_only()
+
+    def test_dispatch_protected(self):
+        self.inv.company = self.ev["company"] = "Okavango Foods Limited"
+        self.inv.custom_actual_delivery_time = self.ev["actual_delivery_time"] = "2026-12-12 06:00:00"
+        for state in ("Dispatched", "Picked Up", "Delivered"):
+            self.inv.custom_order_status = state
+            with self.assertRaisesRegex(ValueError, "dispatch review"):
+                admission.validate_invoice(self.inv)
+        for state in ("DISPATCHED", "PARTIALLY_DISPATCHED", "UNKNOWN"):
+            result = stock.plan_row(self.ev, self.ev["items"][0], state, "PRESENT", 1)
+            self.assertNotIn(result["route"], admission.SUPPORTED_ROUTES)
 
     def test_gl(self):
         result = restoration.original_accounting(self.inv, self.plan())

@@ -93,10 +93,10 @@ def get_invoice(invoice_name, for_update=False):
 def can_request_replacement(sales_invoice):
 
     if not DRAFT_FLOW_READY:
-        return {"allowed": False}
+        return {"allowed": False, "reason": "The replacement workflow is disabled."}
 
     if not authorised_customer_care():
-        return {"allowed": False}
+        return {"allowed": False, "reason": "An authorised Customer Care account is required."}
 
     from . import admission
 
@@ -136,7 +136,7 @@ def can_request_replacement(sales_invoice):
 
         frappe.clear_messages()
 
-        return {"allowed": False}
+        return {"allowed": False, "reason": "Check invoice access, company permissions and invoice type."}
 
 
 
