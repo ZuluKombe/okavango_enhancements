@@ -107,23 +107,24 @@ def can_request_replacement(sales_invoice):
         if not feature_enabled(invoice.company):
             return {"allowed": False, "reason": "Replacement is disabled for this company."}
 
-        if frappe.db.exists(DOCTYPE, {
-            "sales_invoice": invoice.name,
-            "docstatus": ["!=", 2],
-            "replacement_status": [
-                "not in", ["Rejected", "Cancelled"]
-            ]
-        }):
-            return {"allowed": False, "reason": "An existing replacement already covers this invoice."}
-
+        from . import history, selection
+        from .order_delivery import remainder
+        previous = history.active(invoice)
         try:
-            route = admission.validate_invoice(invoice)
+            history.validate(invoice, previous)
+            left = remainder(invoice, history.combined(previous)) if previous else {}
+            if previous and not left:
+                frappe.throw(_("All original products have been replaced."))
+            route = admission.validate_invoice(invoice, previous=previous)
+            charges = selection.service_ids(invoice)
+            available = {r.name: r.qty for r in invoice.items if r.name not in charges}
         except frappe.ValidationError as exc:
             frappe.clear_messages()
             return {"allowed": False, "reason": str(exc)[:240]}
 
         return {
             "allowed": True,
+            "remaining": left if previous else available,
             "stock_route": route
         }
 
@@ -146,6 +147,7 @@ def create_draft(
     reason,
     customer_confirmed=0,
     confirmation_reference=None,
+    unchanged_bill=0,
 ):
     if not DRAFT_FLOW_READY:
         frappe.throw(
@@ -186,39 +188,9 @@ def create_draft(
 
     from .order_delivery import check_open
     check_open(invoice, lock=True)
-    # Serialize requests at invoice level as before.
-    # OKAVANGO_REPLACEMENT_CONCURRENCY_V1
-    from pymysql.err import OperationalError
-
-    try:
-        existing = frappe.db.sql(
-            """
-            SELECT name
-            FROM `tabOkavango Item Replacement`
-            WHERE sales_invoice = %s
-              AND docstatus != 2
-              AND replacement_status NOT IN (
-                  'Rejected', 'Cancelled'
-              )
-            LIMIT 1
-            FOR UPDATE
-            """,
-            (invoice.name,),
-        )
-    except OperationalError as exc:
-        if exc.args and exc.args[0] == 1020:
-            frappe.throw(
-                _("Another transaction changed the replacement records. "
-                  "Refresh the invoice and check for an existing "
-                  "replacement request before trying again.")
-            )
-        raise
-
-    if existing:
-        frappe.throw(
-            _("An existing replacement request must "
-              "be resolved first.")
-        )
+    from . import history, selection
+    previous = history.active(invoice, lock=True)
+    history.validate(invoice, previous)
 
     rows = (
         frappe.parse_json(items)
@@ -231,14 +203,16 @@ def create_draft(
             _("Select at least one invoice item.")
         )
 
-    if len(rows) != 1:
-        frappe.throw(_("Select one invoice row per request."))
+    if cint(unchanged_bill) != 1:
+        frappe.throw(_("Confirm unchanged customer total. Refer price adjustments to Finance."))
+    evidence = "Customer accepted unchanged invoice total. " + evidence
 
+    charges = selection.service_ids(invoice)
     original_rows = {
-        row.name: row for row in invoice.items
+        row.name: row for row in invoice.items if row.name not in charges
     }
 
-    seen = set()
+    route = admission.validate_invoice(invoice, previous=previous)
 
     replacement = frappe.new_doc(DOCTYPE)
 
@@ -269,11 +243,6 @@ def create_draft(
                   "to this invoice.")
             )
 
-        if row_id in seen:
-            frappe.throw(_("Duplicate invoice item row."))
-
-        seen.add(row_id)
-
         original = original_rows[row_id]
 
         qty = positive_qty(row.get("qty_to_replace"))
@@ -284,7 +253,6 @@ def create_draft(
                   "invoiced quantity.")
             )
 
-        route = admission.validate_invoice(invoice, row_id, qty)
         replacement_code = row.get("replacement_item")
 
         if not replacement_code:
@@ -340,6 +308,11 @@ def create_draft(
         })
 
     admission.validate_selection(replacement, invoice)
+    if previous:
+        from .order_delivery import remainder
+        left = remainder(invoice, history.combined(previous + [replacement]))
+        if not cint(invoice.update_stock) and not left:
+            frappe.throw(_("A follow-up cannot empty the existing Delivery Note. Refer to Stores."))
 
     # Controlled creation path only.
     # No payment, invoice or stock posting takes place.
@@ -348,16 +321,33 @@ def create_draft(
 
         try:
             replacement.insert(ignore_permissions=True)
+            # Read back field precision before creating any linked stock document.
+            replacement.reload()
+            admission.validate_selection(replacement, invoice)
+            selection.allocations(history.combined(previous + [replacement]), invoice)
+            if len(rows) != len(replacement.items) or any(
+                saved.original_invoice_item != raw.get("original_invoice_item")
+                or saved.replacement_item != raw.get("replacement_item")
+                or float(saved.qty_to_replace) != positive_qty(raw.get("qty_to_replace"))
+                or float(saved.replacement_qty) != positive_qty(raw.get("replacement_qty"))
+                for raw, saved in zip(rows, replacement.items)
+            ):
+                frappe.throw(_("Saved quantities differ. Check unit precision and try again."))
 
             from .automatic_draft import create_linked_draft
 
-            draft_note = create_linked_draft(
-                replacement, invoice
-            )
+            if previous:
+                draft_note = "Awaiting stock allocation by Stores."
+            else:
+                draft_note = create_linked_draft(replacement, invoice)
         finally:
             frappe.flags.okavango_replacement_creation = False
 
-        admission.verify_created(replacement, route)
+        if route == "REPLACEMENT_ISSUE_ONLY" and draft_note == "Awaiting stock allocation by Stores.":
+            if replacement.stock_entry or replacement.original_stock_restoration:
+                frappe.throw(_("Unexpected stock documents."))
+        else:
+            admission.verify_created(replacement, route)
 
     return {
         "name": replacement.name,

@@ -30,12 +30,12 @@ const frm = {
     ui.refresh(frm);
     await button();
     const table = dialog.fields.find(f => f.fieldname === "items");
-    assert.equal(table.data.length, 1);
+    assert.equal(table.data.length, 2);
     const labels = table.fields[0].options.split("\n");
     assert.equal(labels.length, 3);
     const row = {original_row: labels[2], replacement_item: "Beef",
         qty_to_replace: 11, replacement_qty: 3};
-    const values = {customer_confirmed: 1, items: [row]};
+    const values = {customer_confirmed: 1, unchanged_bill: 1, items: [row]};
     await dialog.primary_action(values);
     assert.ok(warning);
     assert.equal(sent, undefined);
@@ -43,5 +43,19 @@ const frm = {
     await dialog.primary_action(values);
     assert.deepEqual(sent, [{original_invoice_item: "row-2", qty_to_replace: 3,
         replacement_item: "Beef", replacement_qty: 3}]);
-    console.log("Picker payload and upper bound OK");
+    sent = undefined;
+    values.items = [table.data[0], row, {...row, qty_to_replace: 8}];
+    await dialog.primary_action(values);
+    assert.equal(sent, undefined);
+    values.items[2].qty_to_replace = 7;
+    values.items[2].replacement_item = "Lamb";
+    values.items.push({...row, original_row: labels[1]});
+    await dialog.primary_action(values);
+    assert.deepEqual(sent.map(r => r.qty_to_replace), [3, 7, 3]);
+    assert.deepEqual(sent.map(r => r.original_invoice_item), ["row-2", "row-2", "row-1"]);
+    sent = undefined;
+    values.unchanged_bill = 0;
+    await dialog.primary_action(values);
+    assert.equal(sent, undefined);
+    console.log("Picker, split limits, multi-line payload and unchanged-bill check OK");
 })().catch(e => {console.error(e); process.exitCode = 1;});

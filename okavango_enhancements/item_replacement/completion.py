@@ -1,4 +1,5 @@
 import frappe
+from .admission import loyalty_clear
 
 from frappe.utils import cint, flt, today, nowtime, now_datetime
 
@@ -50,12 +51,12 @@ def complete_replacement(request_name):
             "Unexpected replacement financial status."
         )
 
-        from .selection import selected
-        selected(request, invoice)
+        from .selection import allocations
+        allocations(request, invoice)
 
         submission.require(
             not cint(invoice.update_stock)
-            and not invoice.get("loyalty_program")
+            and loyalty_clear(invoice)
             and not invoice.get("custom_smart_invoice_no"),
             "Original invoice requires a separate correction route."
         )

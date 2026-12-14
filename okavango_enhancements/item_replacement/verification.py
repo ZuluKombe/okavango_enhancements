@@ -68,7 +68,7 @@ def validate_physical_verification(doc):
     # Always read current information from this site.
     result = movement.inspect_invoice(
         doc.sales_invoice,
-        selected,
+        list(dict.fromkeys(selected)),
     )
 
     if result["company"] != doc.company:

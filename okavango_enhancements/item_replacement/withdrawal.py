@@ -134,8 +134,11 @@ def get_linked_draft(request):
         else set()
     )
 
+    from . import history
+    invoice = frappe.get_doc("Sales Invoice", request.sales_invoice)
+    prior = history.before(invoice, request, lock=True)
     require(
-        {row[0] for row in rows} == expected,
+        {row[0] for row in rows} == expected | history.references(prior),
         "Unexpected linked stock transactions."
     )
 
@@ -347,9 +350,7 @@ def withdraw_replacement(
         )
 
         require(
-            not fulfilment_guard.active_requests(
-                [invoice.name]
-            ),
+            all(r.name != request.name for r in fulfilment_guard.active_requests([invoice.name])),
             "Original invoice still has an active replacement."
         )
 

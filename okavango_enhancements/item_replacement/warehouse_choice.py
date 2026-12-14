@@ -23,7 +23,7 @@ def available(bin_row):
     return max(0, actual - max(0, reserved))
 
 
-def check_candidate(item, qty, invoice, original):
+def check_candidate(item, qty, invoice, original, allocated=None):
     # No stock levels or warehouse identities returned to Customer Care.
     # Restoration retains the existing same-warehouse accounting control.
     only = original.warehouse if cint(invoice.update_stock) else None
@@ -33,7 +33,10 @@ def check_candidate(item, qty, invoice, original):
          WHERE w.company=%s AND w.disabled=0 AND w.is_group=0 AND b.item_code=%s
            AND (%s IS NULL OR b.warehouse=%s) ORDER BY b.warehouse
     """, (invoice.company, item.name, only, only), as_dict=True)
-    choices = [b["warehouse"] for b in bins if available(b) >= qty]
+    choices = [b["warehouse"] for b in bins
+               if available(b) >= qty + (allocated or {}).get((item.name, b["warehouse"]), 0)]
+    if not choices and allocated is not None:
+        return None
     require(choices, "No eligible warehouse has sufficient unreserved replacement stock.")
     return original.warehouse if original.warehouse in choices else choices[0]
 
@@ -55,11 +58,11 @@ def check_choice(doc, row, lock=False):
     return available(bins[0])
 
 
-def verify_line(entry, row, account, center):
-    require(len(entry.items) == 1 and not entry.get("additional_costs")
+def verify_line(entry, row, account, center, index=0, count=1):
+    require(len(entry.items) == count and not entry.get("additional_costs")
             and not entry.get("to_warehouse") and account and center,
             "Unexpected draft structure or missing accounting settings.")
-    line = entry.items[0]
+    line = entry.items[index]
     require(line.item_code == row.replacement_item and not line.t_warehouse
             and line.uom == line.stock_uom == row.replacement_uom
             and flt(line.conversion_factor) == 1
@@ -81,12 +84,12 @@ def controlled_save(doc, key):
 
 
 @frappe.whitelist(methods=["POST"])
-def save_source(entry_name, warehouse, expected_modified):
+def save_source(entry_name, warehouse=None, expected_modified=None, sources=None):
     from frappe.utils import get_datetime
     from . import api, atomic_stock, automatic_draft, submission, withdrawal
     from .order_delivery import check_open
     require(all(isinstance(v, str) and v.strip() for v in
-                (entry_name, warehouse, expected_modified)), "Reload and select a source warehouse.")
+                (entry_name, expected_modified)), "Reload and select a source warehouse.")
     with atomic_stock.posting_transaction():
         initial = frappe.get_doc("Stock Entry", entry_name)
         initial.check_permission("write")
@@ -103,7 +106,7 @@ def save_source(entry_name, warehouse, expected_modified):
                 and invoice.docstatus == 1 and not cint(invoice.is_return)
                 and not cint(invoice.update_stock) and not cint(request.invoice_update_stock)
                 and request.stock_entry == entry_name and request.docstatus == 0
-                and request.replacement_status == "Pending Stores" and len(request.items) == 1
+                and request.replacement_status == "Pending Stores" and bool(request.items)
                 and cint(request.customer_confirmed) and request.confirmed_by
                 and request.confirmed_by != frappe.session.user
                 and not cint(request.physical_verification_complete)
@@ -114,28 +117,46 @@ def save_source(entry_name, warehouse, expected_modified):
         entry.check_permission("write")
         require(get_datetime(expected_modified) == get_datetime(entry.modified),
                 "Stock Entry changed. Reload and try again.")
-        row = request.items[0]
+        if isinstance(sources, str):
+            sources = frappe.parse_json(sources)
+        if sources is None and len(request.items) == 1:
+            sources = [warehouse]
+        count = len(request.items)
+        require(isinstance(sources, list) and len(sources) == count
+                and all(isinstance(s, str) and s.strip() for s in sources),
+                "Choose one source per original draft row.")
         settings = frappe.get_cached_doc(api.SETTINGS)
         account, center = [settings.get(k) for k in automatic_draft.ACCOUNTING_FIELDS[request.company]]
-        line = verify_line(entry, row, account, center)
-        row.replacement_warehouse = warehouse
-        check_choice(request, row, lock=True)
-        if line.s_warehouse != warehouse:
-            line.s_warehouse = warehouse
+        changed = False
+        totals = {}
+        for i in sorted(range(count), key=lambda n: (request.items[n].replacement_item, sources[n])):
+            row = request.items[i]
+            line = verify_line(entry, row, account, center, i, count)
+            warehouse = sources[i]
+            row.replacement_warehouse = warehouse
+            key = row.replacement_item, warehouse
+            totals[key] = totals.get(key, 0) + flt(row.replacement_qty)
+            require(check_choice(request, row, lock=True) >= totals[key],
+                    "Insufficient stock for the combined quantity in this warehouse.")
+            if line.s_warehouse != warehouse:
+                changed = True
+                line.s_warehouse = warehouse
+                line.basic_rate = line.valuation_rate = line.basic_amount = line.amount = 0
+                line.actual_qty = 0
+            row.verified_qty = 0
+            row.dispatch_state = row.original_physical_stock_state = "UNKNOWN"
+            row.physical_verification_evidence = ""
+        if changed:
             if entry.get("from_warehouse"):
-                entry.from_warehouse = warehouse
-            line.basic_rate = line.valuation_rate = line.basic_amount = line.amount = 0
-            line.actual_qty = 0
+                entry.from_warehouse = sources[0] if len(set(sources)) == 1 else None
             controlled_save(entry, "okavango_source_entry")
         saved = withdrawal.get_linked_draft(request)
-        line = verify_line(saved, row, account, center)
-        require(line.s_warehouse == warehouse and flt(line.valuation_rate) > 0,
-                "Source warehouse or recalculated valuation requires review.")
-        row.verified_qty = 0
-        row.dispatch_state = row.original_physical_stock_state = "UNKNOWN"
-        row.physical_verification_evidence = ""
+        for i, row in enumerate(request.items):
+            line = verify_line(saved, row, account, center, i, count)
+            require(line.s_warehouse == sources[i] and flt(line.valuation_rate) > 0,
+                    "Source warehouse or recalculated valuation requires review.")
         controlled_save(request, "okavango_source_request")
         request.reload()
-        require(request.items[0].replacement_warehouse == warehouse
+        require([r.replacement_warehouse for r in request.items] == sources
                 and not cint(request.physical_verification_complete), "Warehouse sync failed.")
         return request.name

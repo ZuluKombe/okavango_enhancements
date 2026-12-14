@@ -249,6 +249,8 @@ def preflight(request_name):
         row.name: row for row in invoice.items
     }
 
+    from .selection import allocations
+    allocations(request, invoice)
     selected = set()
 
     for row in (request.get("items") or []):
@@ -258,9 +260,8 @@ def preflight(request_name):
         )
 
         require(
-            original is not None
-            and row.original_invoice_item not in selected,
-            "Original invoice row is invalid or duplicated."
+            original is not None,
+            "Original invoice row is invalid."
         )
 
         selected.add(row.original_invoice_item)

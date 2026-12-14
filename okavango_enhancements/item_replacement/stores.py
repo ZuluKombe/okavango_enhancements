@@ -189,6 +189,8 @@ def validate_store_draft(doc):
 
     for row in doc.items:
         old = old_rows[row.name]
+        if row.idx != old.idx:
+            frappe.throw(_("Replacement line order is fixed."))
         if (doc.stock_entry and (row.replacement_warehouse or "") != (old.replacement_warehouse or "")
                 and frappe.flags.get("okavango_source_request") is not doc):
             frappe.throw(_("Use Save Source Warehouse on the linked draft Stock Entry."))

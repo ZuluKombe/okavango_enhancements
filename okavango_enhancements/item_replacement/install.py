@@ -584,3 +584,26 @@ def upgrade_order_delivery():
         doc.script = source
         doc.save()
     return {"updated": [d.name for d, _ in updates], "check": preflight()}
+
+
+def upgrade_flexible():
+    """Only replace known V3 form scripts, with the master switch off."""
+    import hashlib
+    require_administrator()
+    require_master_off()
+    previous = {'sales_invoice.js': 'd150ab2cbf987fc910e13d4e4303a421daccf0aca72a17d60e1cf569b93e0435', 'stores_action.js': '7e131ef30e3fe965b9cb51d6f65765fec146dcff450f5dee570971fe8b550b3c'}
+    changes = []
+    for name, dt, filename in SCRIPTS[:2]:
+        doc = frappe.get_doc("Client Script", name, for_update=True)
+        require(doc.dt == dt and doc.view == "Form" and cint(doc.enabled), name)
+        current = (doc.script or "").replace("\r\n", "\n").strip()
+        target = Path(__file__).with_name(filename).read_text(encoding="utf-8")
+        if current == target.strip():
+            continue
+        require(hashlib.sha256(current.encode()).hexdigest() == previous[filename],
+                f"Local customisation or unexpected previous version of {name}.")
+        changes.append((doc, target))
+    for doc, target in changes:
+        doc.script = target
+        doc.save()
+    return {"updated": [doc.name for doc, _ in changes], "check": preflight()}

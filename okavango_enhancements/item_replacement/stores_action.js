@@ -18,6 +18,15 @@
         refresh(frm) {
 
             frm.remove_custom_button(BUTTON);
+            if (frm.doc.replacement_status === "Pending Stores") {
+                const grid = frm.fields_dict.items.grid;
+                grid.cannot_add_rows = true;
+                grid.cannot_delete_rows = true;
+                grid.update_docfield_property("replacement_warehouse", "read_only", frm.doc.stock_entry ? 1 : 0);
+                frm.set_intro(frm.doc.stock_entry
+                    ? __("Confirm source warehouses on the linked Stock Entry first. Verify each row here.")
+                    : __("Select the warehouse and verify each row here. Restoration uses each original warehouse. If stock is unavailable, leave pending or withdraw before posting."), "blue");
+            }
 
             if (!eligible(frm)) {
                 return;

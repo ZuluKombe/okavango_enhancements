@@ -9,13 +9,13 @@
             if (!frappe.user.has_role("Okavango Replacement Stores") &&
                     frappe.session.user !== "Administrator") return;
             frm.add_custom_button(__("Save Source Warehouse"), () => {
-                if (!managed(frm) || frm.doc.items.length !== 1 || !frm.doc.items[0].s_warehouse) {
-                    frappe.throw(__("Select a source warehouse on the single replacement row."));
+                if (!managed(frm) || !frm.doc.items.length || frm.doc.items.some(r => !r.s_warehouse)) {
+                    frappe.throw(__("Select a source warehouse on every replacement row."));
                 }
                 const args = {entry_name: frm.doc.name, expected_modified: frm.doc.modified,
-                    warehouse: frm.doc.items[0].s_warehouse};
-                frappe.confirm(__("Save only the source warehouse {0}? This discards other unsaved edits and resets any partial Stores verification.",
-                    [frappe.utils.escape_html(args.warehouse)]), async () => {
+                    sources: JSON.stringify(frm.doc.items.map(r => r.s_warehouse))};
+                frappe.confirm(__("Save the source warehouses in row order ({0})? This discards other unsaved edits and resets any partial Stores verification.",
+                    [frappe.utils.escape_html(frm.doc.items.map(r => r.item_code + " → " + r.s_warehouse).join(", "))]), async () => {
                     const result = await frappe.call({
                         method: "okavango_enhancements.item_replacement.warehouse_choice.save_source",
                         args, freeze: true

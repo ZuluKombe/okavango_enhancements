@@ -1,6 +1,7 @@
 import json
 
 import frappe
+from .admission import loyalty_clear
 
 from frappe.utils import cint, flt, now_datetime, get_datetime
 
@@ -167,7 +168,7 @@ def verify_recorded_posting(actual, recorded):
 
 def validate_stock_entry(
     name, request, link, entry_type, purpose,
-    check_read=True
+    check_read=True, expected_lines=1
 ):
 
     require(
@@ -191,7 +192,7 @@ def validate_stock_entry(
         and entry.get(link) == request.name
         and entry.stock_entry_type == entry_type
         and entry.purpose == purpose
-        and len(entry.items) == 1,
+        and len(entry.items) == expected_lines,
         "Stock Entry identity or status mismatch."
     )
 
@@ -234,7 +235,7 @@ def build_manifest(request, invoice, *, dispatch_verification=False):
 
     require(
         not invoice.get("custom_smart_invoice_no")
-        and not invoice.get("loyalty_program")
+        and loyalty_clear(invoice)
         and not cint(invoice.is_return)
         and not cint(invoice.is_pos),
         "Fiscal or special transaction requires review."
@@ -258,8 +259,8 @@ def build_manifest(request, invoice, *, dispatch_verification=False):
         "Independent verification evidence missing."
     )
 
-    from .selection import selected
-    selected(request, invoice)
+    from .selection import allocations
+    allocations(request, invoice)
 
     require(
         request.stock_accounting_currency == "ZMW"
@@ -283,6 +284,10 @@ def build_manifest(request, invoice, *, dispatch_verification=False):
         isinstance(recorded, dict),
         "Invalid stock posting evidence."
     )
+
+    if len(request.items) > 1 or recorded.get("version") == 4:
+        from .flexible import manifest
+        return manifest(request, invoice, recorded, dispatch_verification)
 
     row = request.items[0]
 

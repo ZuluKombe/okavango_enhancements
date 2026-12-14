@@ -54,6 +54,23 @@ class Source(unittest.TestCase):
     def run_save(self):
         return wc.save_source("STE","Cold","now")
 
+    def test_two_sources(self):
+        from copy import deepcopy
+        self.req.items.append(deepcopy(self.row))
+        self.doc.items.append(deepcopy(self.line))
+        wc.save_source("STE", expected_modified="now", sources=["Cold", "Pastry"])
+        self.assertEqual([r.replacement_warehouse for r in self.req.items], ["Cold", "Pastry"])
+        self.assertEqual([r.s_warehouse for r in self.doc.items], ["Cold", "Pastry"])
+
+    def test_joint_shortage(self):
+        from copy import deepcopy
+        self.req.items.append(deepcopy(self.row))
+        self.doc.items.append(deepcopy(self.line))
+        self.bin.update(actual_qty=4, reserved_qty=3)
+        with self.assertRaises(ValueError):
+            wc.save_source("STE", expected_modified="now", sources=["Cold", "Cold"])
+        self.doc.save.assert_not_called()
+
     def test_save(self):
         self.assertEqual(self.run_save(),"REP")
         self.assertEqual(self.line.s_warehouse,"Cold")

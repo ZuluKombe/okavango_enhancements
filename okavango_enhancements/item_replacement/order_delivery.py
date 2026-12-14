@@ -17,12 +17,14 @@ def equal(a, b):
 
 
 def remainder(invoice, request):
-    from .selection import selected
-    target = selected(request, invoice)
-    amount = Decimal(str(request.items[0].qty_to_replace))
+    from .selection import allocations, service_ids
+    amounts = allocations(request, invoice)
     result = {}
+    charges = service_ids(invoice)
     for line in invoice.items:
-        qty = Decimal(str(line.qty)) - (amount if line.name == target.name else 0)
+        if line.name in charges:
+            continue
+        qty = Decimal(str(line.qty)) - amounts.get(line.name, 0)
         require(qty >= 0, "Quantity exceeds the selected invoice line.")
         if qty:
             result[line.name] = float(qty)
@@ -90,7 +92,11 @@ def verify_order(invoice, delivered=None, lock=False):
 
 def check_open(invoice, lock=False):
     verify_order(invoice, lock=lock)
-    require(not linked_notes(invoice, lock), "A draft or submitted Delivery Note requires review.")
+    names = linked_notes(invoice, lock)
+    if names:
+        from .history import draft_exception
+        require(not cint(invoice.update_stock) and draft_exception(invoice, names, lock),
+                "A draft or submitted Delivery Note requires review.")
     require(all(not r.get("delivery_note") and not r.get("dn_detail")
                 and not cint(r.get("delivered_by_supplier"))
                 and equal(r.get("delivered_qty"), 0) for r in invoice.items),
@@ -134,8 +140,11 @@ def prepare_draft(invoice, request):
     note = make_delivery_note(invoice.name)
     note.check_permission("create")
     note.check_permission("submit")
-    require({line.si_detail for line in note.items} == {line.name for line in invoice.items}
-            and len(note.items) == len(invoice.items), "Incomplete mapped Delivery Note.")
+    from .selection import service_ids
+    ids = {line.name for line in invoice.items}
+    mapped = {line.si_detail for line in note.items}
+    require(ids - service_ids(invoice) <= mapped <= ids and len(note.items) == len(mapped),
+            "Incomplete mapped Delivery Note.")
     for line in list(note.items):
         if line.si_detail not in expected:
             note.remove(line)
@@ -184,7 +193,9 @@ def verify_residual(invoice, request):
     """Only this exact submitted note may be excluded from the original route check."""
     if cint(invoice.update_stock):
         return None
-    expected = remainder(invoice, request)
+    from .history import combined
+    prior = getattr(request, "_prior_flexible", [])
+    expected = remainder(invoice, combined(prior + [request]))
     name = recorded_note(request)
     if not expected:
         require(not name, "Unexpected remaining Delivery Note.")
@@ -204,11 +215,19 @@ def verify_residual(invoice, request):
 
 def guard_note(doc, method, active):
     from . import api, submission
-    require(len(active) == 1 and method in ("before_save", "before_submit", "on_submit"),
+    require(bool(active) and method in ("before_save", "before_submit", "on_submit"),
             "This Delivery Note is tied to a replacement. Refer to Stores.")
     item = active[0]
     invoice = frappe.get_doc("Sales Invoice", item.sales_invoice, for_update=True)
-    request = frappe.get_doc(api.DOCTYPE, item.name, for_update=True)
+    from . import history
+    if len(active) > 1:
+        docs = history.active(invoice, lock=True)
+        history.validate(invoice, docs)
+        require({d.name for d in docs} == {a.name for a in active}, "Replacement list changed.")
+        request = docs[-1]
+    else:
+        request = frappe.get_doc(api.DOCTYPE, item.name, for_update=True)
+        docs = [request]
     submission.require_store_company(invoice.company)
     invoice.check_permission("read")
     request.check_permission("read")
@@ -223,7 +242,7 @@ def guard_note(doc, method, active):
     require(frappe.db.exists("Stock Entry", {"name": request.stock_entry, "docstatus": 1,
             "custom_okavango_replacement_request": request.name, "sales_invoice_no": invoice.name}),
             "The linked replacement issue must be submitted first.")
-    expected = remainder(invoice, request)
+    expected = remainder(invoice, history.combined(docs))
     validate_rows(doc, invoice, expected)
     require(linked_notes(invoice, True) == {doc.name}, "Another Delivery Note requires review.")
     verify_order(invoice, delivered=expected if method == "on_submit" else None, lock=True)

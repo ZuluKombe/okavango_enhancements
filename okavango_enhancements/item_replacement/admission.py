@@ -14,7 +14,7 @@ SUPPORTED_ROUTES = {
 }
 
 
-def validate_invoice(invoice, row_id=None, quantity=None):
+def validate_invoice(invoice, row_id=None, quantity=None, previous=None):
 
     require(
         invoice.docstatus == 1
@@ -29,7 +29,7 @@ def validate_invoice(invoice, row_id=None, quantity=None):
     )
 
     require(
-        not invoice.get("loyalty_program")
+        loyalty_clear(invoice)
         and not cint(invoice.get("redeem_loyalty_points"))
         and not flt(invoice.get("loyalty_amount")),
         "Loyalty transaction requires separate review."
@@ -73,7 +73,12 @@ def validate_invoice(invoice, row_id=None, quantity=None):
     )
 
     # The handover covers the whole order. Check all lines, even unchanged ones.
+    from .selection import service_ids
+    charges = service_ids(invoice)
+    require(len(charges) < len(invoice.items), "Invoice contains no replaceable products.")
     for line in invoice.items:
+        if line.name in charges:
+            continue
         validate_quantity(line, line.qty)
         item = frappe.get_cached_doc("Item", line.item_code)
         require(
@@ -89,11 +94,14 @@ def validate_invoice(invoice, row_id=None, quantity=None):
             "Original warehouse requires company stock review."
         )
 
+    from .history import references
+    prior = references(previous or [])
     require(
         not frappe.db.exists(
             "Stock Entry",
             {
                 "sales_invoice_no": invoice.name,
+                **({"name": ["not in", list(prior)]} if prior else {}),
                 "docstatus": ["!=", 2]
             }
         ),
@@ -109,6 +117,10 @@ def validate_invoice(invoice, row_id=None, quantity=None):
     plans = {}
     for entry in evidence["items"]:
         key = entry["invoice_item_row"]
+        if key in charges:
+            require(entry["review_flags"] == ["NON_STOCK_ITEM"] and not entry["invoice_ledger_entries"]
+                    and not entry["delivery_ledger_entries"], "Service line has stock or review evidence.")
+            continue
         line = find_line(invoice, key)
         amount = qty if qty is not None and key == row.name else line.qty
         current = stock_correction.plan_row(
@@ -117,7 +129,7 @@ def validate_invoice(invoice, row_id=None, quantity=None):
         require(current["route"] in SUPPORTED_ROUTES,
                 "Original stock movement requires review: " + current["route"])
         plans[key] = current
-    require(set(plans) == {r.name for r in invoice.items},
+    require(set(plans) == {r.name for r in invoice.items} - charges,
             "Incomplete stock movement evidence.")
     routes = {p["route"] for p in plans.values()}
     require(len(routes) == 1, "Mixed stock routes require review.")
@@ -126,10 +138,13 @@ def validate_invoice(invoice, row_id=None, quantity=None):
 
 def validate_selection(request, invoice):
 
-    from .selection import selected
-    original = selected(request, invoice)
-    row = request.items[0]
+    from .selection import allocations
+    allocations(request, invoice)
+    for row in request.items:
+        validate_substitute(row)
 
+
+def validate_substitute(row):
     item = frappe.get_cached_doc(
         "Item", row.replacement_item
     )
@@ -158,9 +173,6 @@ def validate_selection(request, invoice):
             qty.is_integer(),
             "Replacement quantity must be a whole number."
         )
-
-    from .warehouse_choice import check_candidate
-    check_candidate(item, qty, invoice, original)
 
 
 def verify_created(request, route):
@@ -202,3 +214,14 @@ def verify_created(request, route):
             and not request.original_stock_restoration,
             "Unexpected stock correction document."
         )
+
+
+def loyalty_clear(invoice):
+    if (cint(invoice.get("redeem_loyalty_points")) or flt(invoice.get("loyalty_amount"))
+            or flt(invoice.get("loyalty_points"))):
+        return False
+    if not invoice.get("loyalty_program"):
+        return True
+    return bool(invoice.get("name")) and not frappe.db.exists("Loyalty Point Entry", {
+        "invoice": invoice.name, "docstatus": ["!=", 2]
+    })

@@ -103,6 +103,9 @@ def receipt_permission(doc, user, permission_type):
 
 def verify_receipt(doc, prepared):
 
+    if "receipt_rows" in prepared:
+        from .flexible import verify_receipt_rows
+        return verify_receipt_rows(doc, prepared["receipt_rows"])
     plan = prepared["restoration_plan"]
     accounting = prepared["original_accounting"]
 

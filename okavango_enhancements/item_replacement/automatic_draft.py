@@ -51,7 +51,7 @@ def prepare_automatic_draft(request, invoice):
 
     evidence = movement.inspect_invoice(
         invoice.name,
-        [row.original_invoice_item for row in request.items]
+        list(dict.fromkeys(row.original_invoice_item for row in request.items))
     )
 
     if not eligible_movement(evidence):
@@ -87,9 +87,11 @@ def prepare_automatic_draft(request, invoice):
         item = frappe.get_doc("Item", row.replacement_item)
 
         from .warehouse_choice import check_candidate
-        from .selection import selected
+        from .selection import original_for
         warehouse = check_candidate(item, flt(row.replacement_qty), invoice,
-                                    selected(request, invoice))
+                                    original_for(row, invoice), totals)
+        if not warehouse:
+            return None, "Awaiting stock allocation by Stores."
 
         qty = flt(row.replacement_qty)
 

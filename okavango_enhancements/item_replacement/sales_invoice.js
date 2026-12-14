@@ -51,7 +51,7 @@
         );
     }
 
-    function open_replacement_dialog(frm) {
+    function open_replacement_dialog(frm, remaining) {
         if (!eligible(frm)) {
             frappe.msgprint(
                 __("Save the eligible invoice first.")
@@ -60,9 +60,11 @@
         }
 
         const invoice_name = frm.doc.name;
-        const originals = {};
+        const originals = Object.create(null);
 
-        (frm.doc.items || []).forEach(row => {
+        (frm.doc.items || []).forEach(source => {
+            if (remaining && !remaining[source.name]) return;
+            const row = {...source, qty: remaining ? remaining[source.name] : source.qty};
             const label =
                 `${row.idx}: ${row.item_code} ` +
                 `(${row.qty} ${row.uom || ""})`;
@@ -84,14 +86,14 @@
                 },
                 {
                     fieldname: "items",
-                    label: __("Select one invoice line"),
-                    description: __("Replace Qty is the amount to remove from the selected line. The remaining quantity and other lines stay on the order."),
+                    label: __("Items to replace"),
+                    description: __("Fill only the lines you want to replace. Add a row to split an original across substitutes. For 50 original units use shares of 20, 15 and 15. Enter substitute quantities separately in stock units."),
                     fieldtype: "Table",
                     reqd: 1,
                     in_place_edit: true,
-                    cannot_add_rows: true,
-                    cannot_delete_rows: true,
-                    data: [{}],
+                    cannot_add_rows: false,
+                    cannot_delete_rows: false,
+                    data: Object.keys(originals).map(original_row => ({original_row})),
 
                     fields: [
                         {
@@ -108,7 +110,7 @@
                             fieldname: "qty_to_replace",
                             label: __("Replace Qty"),
                             fieldtype: "Float",
-                            reqd: 1,
+                            reqd: 0,
                             in_list_view: 1
                         },
                         {
@@ -116,14 +118,14 @@
                             label: __("Replacement Item"),
                             fieldtype: "Link",
                             options: "Item",
-                            reqd: 1,
+                            reqd: 0,
                             in_list_view: 1,
 
                             get_query: () => ({
                                 filters: {
                                     disabled: 0,
                                     is_stock_item: 1,
-                                    is_sales_item: 1
+                                    is_sales_item: 1, has_batch_no: 0, has_serial_no: 0
                                 }
                             })
                         },
@@ -134,7 +136,7 @@
                             description: __(
                                 "Enter quantity in Stock UOM."
                             ),
-                            reqd: 1,
+                            reqd: 0,
                             in_list_view: 1
                         }
                     ]
@@ -154,6 +156,11 @@
                         "Record how the customer accepted " +
                         "the replacement."
                     )
+                },
+                {
+                    fieldname: "unchanged_bill",
+                    fieldtype: "Check",
+                    label: __("Customer accepts the same invoice total. No refund or additional charge is due.")
                 },
                 {
                     fieldname: "customer_confirmed",
@@ -187,17 +194,14 @@
                     return;
                 }
 
-                if ((values.items || []).length !== 1) {
-                    frappe.msgprint(
-                        __("Choose one original invoice line.")
-                    );
+                if (Number(values.unchanged_bill) !== 1) {
+                    frappe.msgprint(__("Confirm the unchanged bill or refer the price difference to Finance."));
                     return;
                 }
-
                 const items = [];
-                const seen = new Set();
-
-                for (const row of values.items) {
+                const used = new Map();
+                for (const row of values.items || []) {
+                    if (!row.replacement_item && !Number(row.qty_to_replace) && !Number(row.replacement_qty)) continue;
                     const original = originals[
                         row.original_row
                     ];
@@ -222,12 +226,12 @@
                         return;
                     }
 
-                    if (seen.has(original.name)) {
-                        frappe.msgprint(
-                            __("Duplicate original invoice row.")
-                        );
+                    const sum = (used.get(original.name) || 0) + qty;
+                    if (sum > Number(original.qty) + 1e-9) {
+                        frappe.msgprint(__("Combined Replace Qty exceeds original quantity on line {0}.", [original.idx]));
                         return;
                     }
+                    used.set(original.name, sum);
 
                     if (
                         original.item_code ===
@@ -239,7 +243,6 @@
                         return;
                     }
 
-                    seen.add(original.name);
 
                     items.push({
                         original_invoice_item: original.name,
@@ -249,6 +252,10 @@
                     });
                 }
 
+                if (!items.length) {
+                    frappe.msgprint(__("Enter at least one replacement."));
+                    return;
+                }
                 dialog.get_primary_btn().prop(
                     "disabled", true
                 );
@@ -265,7 +272,7 @@
                             sales_invoice: invoice_name,
                             items: JSON.stringify(items),
                             reason: values.reason,
-                            customer_confirmed: 1,
+                            customer_confirmed: 1, unchanged_bill: 1,
                             confirmation_reference:
                                 values.confirmation_reference
                         }
@@ -276,6 +283,9 @@
                         response.message.name
                     ) {
                         dialog.hide();
+                        if (response.message.draft_note === "Awaiting stock allocation by Stores.") {
+                            frappe.msgprint(__("Request saved. Stores must allocate available stock before completion."));
+                        }
 
                         frappe.show_alert({
                             message: __(
@@ -366,7 +376,7 @@
                 response.message &&
                 response.message.allowed
             ) {
-                open_replacement_dialog(frm);
+                open_replacement_dialog(frm, response.message.remaining);
             } else {
                 frappe.msgprint({
                     title: __("Replacement Not Available"),

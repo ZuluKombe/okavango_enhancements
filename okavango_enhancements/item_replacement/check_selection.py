@@ -131,7 +131,7 @@ class SelectionChecks(unittest.TestCase):
             admission.validate_invoice(self.inv)
 
     def test_existing_controls(self):
-        for key, value in (("loyalty_program", "Rewards"), ("is_return", 1),
+        for key, value in (("loyalty_amount", 1), ("is_return", 1),
                            ("custom_order_status", "Delivered"), ("smart_invoice_no", "X")):
             setattr(self.inv, key, value)
             with self.assertRaises(ValueError):

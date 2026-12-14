@@ -1,4 +1,5 @@
 import frappe
+from .admission import loyalty_clear
 
 from frappe.utils import cint, flt, today
 
@@ -80,11 +81,17 @@ def original_accounting(invoice, plan):
     lines = {r.name: r for r in invoice.items}
     expected_expense = defaultdict(float)
     expected_stock = defaultdict(float)
+    from .selection import service_ids
+    charges = service_ids(invoice)
     seen = set()
     for entry in evidence["items"]:
         key = entry["invoice_item_row"]
         require(key in lines and key not in seen, "Ambiguous invoice line.")
         seen.add(key)
+        if key in charges:
+            require(entry["review_flags"] == ["NON_STOCK_ITEM"] and not entry["invoice_ledger_entries"]
+                    and not entry["delivery_ledger_entries"], "Verify service charge evidence.")
+            continue
         line = lines[key]
         full = stock_correction.plan_row(
             evidence, entry, "NOT_DISPATCHED", "PRESENT", line.qty
@@ -243,7 +250,7 @@ def prepare_restoration(request_name):
     )
 
     require(
-        not invoice.get("loyalty_program")
+        loyalty_clear(invoice)
         and not invoice.get("custom_smart_invoice_no"),
         "Invoice requires separate exception review."
     )

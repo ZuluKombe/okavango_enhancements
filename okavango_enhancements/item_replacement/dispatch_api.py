@@ -78,6 +78,10 @@ def can_release(request_name):
             and not request.fulfilment_manifest
         )
 
+        if allowed:
+            from .history import active
+            docs = active(frappe.get_doc("Sales Invoice", request.sales_invoice))
+            allowed = bool(docs and docs[-1].name == request.name)
         return {"allowed": bool(allowed)}
 
     except (

@@ -1,6 +1,7 @@
 import json
 
 import frappe
+from .admission import loyalty_clear
 
 from frappe.utils import cint, flt, get_datetime
 
@@ -29,6 +30,11 @@ def ready(company=None):
         return enabled and api.feature_enabled(company)
 
     return enabled
+
+
+def flexible_request(request, invoice):
+    return (len(request.items) > 1 or (not cint(invoice.update_stock) and not request.stock_entry)
+            or (request.confirmation_reference or "").startswith("Customer accepted unchanged invoice total. "))
 
 
 def select_route(request, invoice):
@@ -72,8 +78,8 @@ def select_route(request, invoice):
         "Existing financial assessment requires review."
     )
 
-    from .selection import selected
-    selected(request, invoice)
+    from .selection import allocations
+    allocations(request, invoice)
 
     require(
         not request.original_stock_restoration
@@ -84,10 +90,14 @@ def select_route(request, invoice):
     )
 
     require(
-        not invoice.get("loyalty_program")
+        loyalty_clear(invoice)
         and not invoice.get("custom_smart_invoice_no"),
         "Fiscal or loyalty transaction requires review."
     )
+
+    if flexible_request(request, invoice):
+        from .flexible import plans
+        return plans(request, invoice)[0]
 
     row = request.items[0]
 
@@ -365,10 +375,12 @@ def complete_stock_replacement(
 
         from .order_delivery import check_open
         check_open(invoice, lock=True)
-        from .warehouse_choice import check_choice
-        require(len(request.items) == 1, "Expected one replacement line.")
-        check_choice(request, request.items[0], lock=True)
         route = select_route(request, invoice)
+        if flexible_request(request, invoice):
+            from .flexible import complete
+            return complete(request, invoice, route)
+        from .warehouse_choice import check_choice
+        check_choice(request, request.items[0], lock=True)
 
         from . import posting_integrity
 
