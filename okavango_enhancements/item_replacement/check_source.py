@@ -66,7 +66,7 @@ class Source(unittest.TestCase):
         from copy import deepcopy
         self.req.items.append(deepcopy(self.row))
         self.doc.items.append(deepcopy(self.line))
-        self.bin.update(actual_qty=4, reserved_qty=3)
+        self.bin.update(actual_qty=1, reserved_qty=3)
         with self.assertRaises(ValueError):
             wc.save_source("STE", expected_modified="now", sources=["Cold", "Cold"])
         self.doc.save.assert_not_called()
@@ -102,8 +102,21 @@ class Source(unittest.TestCase):
 
     def test_reserved(self):
         self.bin.update(actual_qty=2700,reserved_qty=40705)
+        self.assertEqual(self.run_save(), "REP")
+
+    def test_actual_shortage(self):
+        self.bin.update(actual_qty=0, reserved_qty=40705)
         with self.assertRaises(ValueError):
             self.run_save()
+
+    def test_reserved_candidate(self):
+        self.bin.update(actual_qty=10, reserved_qty=100)
+        self.assertEqual(
+            wc.check_candidate(
+                R(name="B"), 10, self.inv, R(warehouse="Cold")
+            ),
+            "Cold"
+        )
 
     def test_no_permission(self):
         app.submission.require_store_company.side_effect = PermissionError
