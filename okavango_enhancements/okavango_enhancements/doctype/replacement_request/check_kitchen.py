@@ -60,6 +60,31 @@ class Kitchen(unittest.TestCase):
         f.new_doc = lambda dt:self.d
         rr.validate_lines(self.rows,self.inv)
 
+    def price(self, rates=(3, 4)):
+        d = self.d
+        rr.seed_rates(d)
+        d.precision = lambda field: 2
+        for r in d.items:
+            r.precision = d.precision
+        for r, rate in zip([r for r in d.items if r.s_warehouse], rates):
+            r.basic_rate = rate
+            r.basic_amount = round(rate*r.transfer_qty, 2)
+
+        def update():
+            for r in d.items:
+                r.amount = r.basic_amount
+                r.valuation_rate = r.basic_rate
+
+        def totals():
+            d.total_incoming_value = sum(r.amount for r in d.items if r.t_warehouse)
+            d.total_outgoing_value = sum(r.amount for r in d.items if r.s_warehouse)
+            d.value_difference = d.total_incoming_value - d.total_outgoing_value
+
+        d.update_valuation_rate = update
+        d.set_total_incoming_outgoing_value = totals
+        d.set_total_amount = Mock()
+        rr.guard_repack(d, "validate")
+
     def post(self,direction=None,swap=False,change=False):
         rr.create_repack(self.req)
         self.d.set(rr.DIRECTION,direction)
@@ -71,6 +96,8 @@ class Kitchen(unittest.TestCase):
                 line.is_finished_item=int(bool(line.t_warehouse))
         if change:
             self.d.items[0].transfer_qty+=1
+        if len(self.d.items) > 2:
+            self.price()
         rr.guard_repack(self.d,"before_submit")
 
     def test_one_draft_two_pairs(self):
@@ -109,7 +136,56 @@ class Kitchen(unittest.TestCase):
         rr.create_repack(self.req)
         rr.seed_rates(self.d)
         self.assertEqual([x.qty for x in self.d.items],[5,3,25,25])
+        self.price()
         self.assertEqual(self.d.items[1].basic_rate,5)
+
+    def test_existing_reverse_draft(self):
+        for row, qty in zip(self.rows, (5, 10)):
+            row.replace_qty = row.replacement_qty = qty
+        rr.validate_lines(self.rows, self.inv)
+        self.post(rr.REVERSE, True)
+        d = self.d
+        d.items[2].basic_rate = 2.903520113
+        self.price((0.937325, 2.92254))
+        self.assertEqual([r.amount for r in d.items], [4.69, 4.69, 29.23, 29.23])
+        self.assertEqual(round(d.total_incoming_value, 2), 33.92)
+        self.assertEqual(d.value_difference, 0)
+        rr.guard_repack(d, "before_submit")
+        d.items[3].s_warehouse = "Cold Room - OFL"
+        self.price((0.937325, 4))
+        self.assertEqual(d.items[2].amount, 40)
+
+    def test_shift_between_pairs_blocked(self):
+        self.post(rr.FORWARD)
+        self.d.items[1].amount += 1
+        self.d.items[3].amount -= 1
+        self.assertRaises(ValueError, rr.guard_repack, self.d, "before_submit")
+
+    def test_reordered_outputs_blocked(self):
+        self.post(rr.FORWARD)
+        rows = self.d.items
+        rows[1], rows[3] = rows[3], rows[1]
+        self.assertRaises(ValueError, self.price)
+
+    def test_insert_and_mixed_units(self):
+        self.rows[0].replace_qty = 5
+        self.rows[0].replacement_qty = 40
+        rr.validate_lines(self.rows, self.inv)
+        self.rows[0].original_stock_uom = "Kg"
+        rr.create_repack(self.req)
+        f.flags.kitchen_repack_insert = self.d
+        self.price((63.638, 2))
+        self.assertEqual(self.d.items[1].basic_rate, 318.19 / 40)
+
+    def test_unpriced_input_blocked(self):
+        self.post(rr.FORWARD)
+        self.assertRaises(ValueError, self.price, (0, 3))
+
+    def test_additional_cost_blocked(self):
+        self.post(rr.FORWARD)
+        self.d.total_additional_costs = 1
+        self.assertRaises(ValueError, self.price)
+
     def test_joy_repack(self):
         self.req.items = self.rows[:1]
         line = self.req.items[0]

@@ -192,26 +192,55 @@ class ReplacementRequest(Document):
 
 
 def seed_rates(doc, method=None):
-    """Only initialise multi-output draft prices on creation or reversal."""
-    if not doc.get(LINK) or doc.docstatus != 0:
+    """Flag multiple outputs before ERPNext validates Repack finished goods."""
+    if not doc.get(LINK) or len(doc.items) <= 2:
         return
-    old = doc.get_doc_before_save()
-    if old and (old.get(DIRECTION) or FORWARD) == (doc.get(DIRECTION) or FORWARD):
-        return
-    outputs = {row.item_code for row in doc.items if row.t_warehouse}
-    if len(outputs) <= 1:
-        return
-    require(len(doc.items) % 2 == 0, "Check the Repack pairs.")
-    for index in range(0, len(doc.items), 2):
-        a, b = doc.items[index:index+2]
+    for row in doc.items:
+        row.set_basic_rate_manually = int(bool(row.t_warehouse))
+
+
+def reconcile_pairs(doc, req, *, verify_only=False):
+    """Run after StockEntry.validate has priced each outgoing stock quantity."""
+    if len(doc.items) <= 2:
+        return  # Native single-output Repack valuation.
+    expected = list(pairs(req, doc.get(DIRECTION) or FORWARD))
+    require(len(expected) == len(doc.items), "Missing or extra Kitchen Repack rows.")
+    require(not doc.get("additional_costs") and not doc.get("total_additional_costs"),
+            "Kitchen Repack pairs require zero additional costs.")
+    for row, (out, (code, qty, unit), _) in zip(doc.items, expected):
+        require(row.item_code == code and row.stock_uom == unit
+                and flt(row.transfer_qty, 9) == flt(qty, 9) > 0
+                and bool(row.s_warehouse) == out and bool(row.t_warehouse) != out
+                and bool(row.is_finished_item) != out and not row.get("is_scrap_item")
+                and not row.get("additional_cost"),
+                "Keep Kitchen items in request order with the requested stock quantities and direction.")
+    paired = []
+    for i in range(0, len(doc.items), 2):
+        a, b = doc.items[i:i+2]
         source, target = (a, b) if a.s_warehouse else (b, a)
-        require(source.s_warehouse and target.t_warehouse and flt(target.qty) > 0,
-                "Keep each Repack pair together.")
-        rate = flt(frappe.db.get_value("Bin", {"item_code": source.item_code,
-                   "warehouse": source.s_warehouse}, "valuation_rate"))
-        require(rate > 0, f"Missing source valuation for {source.item_code}. Review with Stores.")
-        target.set_basic_rate_manually = 1
-        target.basic_rate = rate * flt(source.qty) / flt(target.qty)
+        cost = flt(source.basic_amount, source.precision("basic_amount"))
+        require(isfinite(cost) and cost > 0 and flt(source.basic_rate) > 0,
+                f"Missing outgoing value for {source.item_code}. Review with Stores.")
+        rate = cost / flt(target.transfer_qty)
+        if not verify_only:
+            target.set_basic_rate_manually = 1
+            target.basic_rate = rate
+            target.basic_amount = flt(rate * flt(target.transfer_qty), target.precision("basic_amount"))
+        paired.append((source, target, cost, rate))
+    if not verify_only:
+        doc.update_valuation_rate()
+        doc.set_total_incoming_outgoing_value()
+        doc.set_total_amount()
+    for source, target, cost, rate in paired:
+        require(target.set_basic_rate_manually and flt(target.basic_rate, 9) == flt(rate, 9)
+                and flt(target.valuation_rate, 9) == flt(rate, 9)
+                and source.amount == target.amount == target.basic_amount == cost,
+                f"Unbalanced Kitchen Repack pair {source.item_code} / {target.item_code}.")
+    precision = doc.precision("value_difference")
+    total = flt(sum(pair[2] for pair in paired), precision)
+    require(flt(doc.total_incoming_value, precision) == flt(doc.total_outgoing_value, precision) == total
+            and flt(doc.value_difference, precision) == 0,
+            "Kitchen Repack values must balance before posting.")
 
 
 def guard_repack(doc, method=None):
@@ -225,6 +254,8 @@ def guard_repack(doc, method=None):
             "Kitchen requests require an OFL Repack.")
     if frappe.flags.get("kitchen_repack_insert") is doc:
         require(doc.docstatus == 0, "Only a draft can be created.")
+        if method == "validate" and len(doc.items) > 2:
+            reconcile_pairs(doc, frappe.get_doc(REQUEST, ref))
         return
     require(not doc.is_new(), "Create linked Repacks through Kitchen requests only.")
     if method in ("on_trash", "before_cancel"):
@@ -232,6 +263,8 @@ def guard_repack(doc, method=None):
     req = frappe.get_doc(REQUEST, ref, for_update=True)
     require(req.docstatus == 1 and req.repack_entry == doc.name and req.company == doc.company,
             "Invalid or inactive Kitchen request.")
+    if method == "validate":
+        reconcile_pairs(doc, req)
     if method != "before_submit":
         return
     require(frappe.session.user not in (req.owner, req.submitted_by), "A different Stores user must post the Repack.")
@@ -241,6 +274,7 @@ def guard_repack(doc, method=None):
             "Invoice is no longer submitted.")
     require(doc.get_doc_before_save() and doc.get_doc_before_save().get(DIRECTION) == doc.get(DIRECTION),
             "Save the selected direction and review the draft before posting.")
+    reconcile_pairs(doc, req, verify_only=True)
     expected = Counter((out, code, flt(qty, 9), unit)
                        for out, (code, qty, unit), wh in pairs(req, doc.get(DIRECTION)))
     actual = Counter()
