@@ -22,8 +22,8 @@ def key(value):
 
 
 def parse_rows(data, action):
-    if action not in ("Rename", "Merge") or not data or len(data) > 600000:
-        raise ValueError("Choose a mode and provide a CSV under 600,000 characters.")
+    if action not in ("Rename", "Merge") or not data or len(data.encode("utf-8")) > 6000000:
+        raise ValueError("Choose a mode and provide a CSV up to 6 MB.")
     rows = []
     sources = set()
     targets = set()
@@ -41,8 +41,8 @@ def parse_rows(data, action):
         sources.add(key(old))
         targets.add(key(new))
         rows.append(dict(old=old, new=new, result="Pending"))
-    if not 1 <= len(rows) <= 500 or sources & targets:
-        raise ValueError("Use 1–500 rows. Source and destination IDs must be disjoint.")
+    if not 1 <= len(rows) <= 5000 or sources & targets:
+        raise ValueError("Use 1–5,000 rows. Source and destination IDs must be disjoint.")
     return rows
 
 
@@ -57,13 +57,17 @@ def snapshot(names, lock=False):
 class OkavangoCustomerBatch(Document):
     def validate(self):
         guard()
+        frappe.has_permission("Customer", "write", throw=True)
         if not self.is_new():
             frappe.throw("Saved previews are immutable. Create a new batch to change the CSV.")
         try:
             rows = parse_rows(self.csv_data, self.operation)
         except (ValueError, csv.Error) as exc:
             frappe.throw(str(exc))
-        customers = snapshot({row[k] for row in rows for k in ("old", "new")})
+        names = sorted({row[k] for row in rows for k in ("old", "new")})
+        customers = {}
+        for offset in range(0, len(names), 500):
+            customers.update(snapshot(names[offset:offset + 500]))
         for index, row in enumerate(rows, 1):
             source = customers.get(row["old"])
             target = customers.get(row["new"])
@@ -149,3 +153,16 @@ def process_chunk(batch):
         if state != "Running":
             return
     enqueue_chunk(batch)
+
+
+@frappe.whitelist(methods=["POST"])
+def standard_upload(select_doctype=None, file_to_rename=None, **kwargs):
+    """Require a reviewed batch for Customer uploads on staging."""
+    from erpnext.utilities.doctype.rename_tool.rename_tool import upload
+
+    target = select_doctype or frappe.form_dict.get("select_doctype")
+    if frappe.local.site == STAGING and str(target).strip().casefold() == "customer":
+        frappe.throw("Use Preview Customer Batch in Rename Tool before approval.")
+    if file_to_rename is None:
+        return upload(select_doctype=target)
+    return upload(select_doctype=target, file_to_rename=file_to_rename)
