@@ -1,0 +1,83 @@
+{
+  "doctype": "DocType",
+  "name": "Okavango Customer Batch",
+  "module": "Okavango Enhancements",
+  "autoname": "format:OCB-{#####}",
+  "engine": "InnoDB",
+  "field_order": [
+    "operation",
+    "state",
+    "total",
+    "processed",
+    "approved_at",
+    "csv_data",
+    "payload",
+    "preview"
+  ],
+  "fields": [
+    {
+      "fieldname": "operation",
+      "label": "Operation",
+      "fieldtype": "Select",
+      "options": "Rename\nMerge",
+      "reqd": 1,
+      "default": "Rename",
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "state",
+      "label": "Status",
+      "fieldtype": "Data",
+      "read_only": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "total",
+      "label": "Rows",
+      "fieldtype": "Int",
+      "read_only": 1
+    },
+    {
+      "fieldname": "processed",
+      "label": "Processed",
+      "fieldtype": "Int",
+      "read_only": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "approved_at",
+      "label": "Approved at",
+      "fieldtype": "Datetime",
+      "read_only": 1
+    },
+    {
+      "fieldname": "csv_data",
+      "label": "CSV data",
+      "fieldtype": "Code",
+      "reqd": 1,
+      "description": "No header. Rename uses source ID,destination ID. Merge uses source ID,existing destination ID,1. Save to preview."
+    },
+    {
+      "fieldname": "payload",
+      "label": "Batch details",
+      "fieldtype": "Code",
+      "hidden": 1,
+      "read_only": 1
+    },
+    {
+      "fieldname": "preview",
+      "label": "Preview",
+      "fieldtype": "HTML"
+    }
+  ],
+  "permissions": [
+    {
+      "role": "System Manager",
+      "read": 1,
+      "create": 1,
+      "write": 1
+    }
+  ],
+  "sort_field": "creation",
+  "sort_order": "DESC"
+}
