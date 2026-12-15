@@ -1,0 +1,108 @@
+{
+ "doctype": "DocType",
+ "module": "Okavango Enhancements",
+ "engine": "InnoDB",
+ "name": "Replacement Request",
+ "fields": [
+  {
+   "fieldname": "sales_invoice",
+   "label": "Sales Invoice Number",
+   "fieldtype": "Link",
+   "reqd": 1,
+   "in_list_view": 1,
+   "search_index": 1,
+   "options": "Sales Invoice"
+  },
+  {
+   "fieldname": "company",
+   "label": "Company",
+   "fieldtype": "Link",
+   "read_only": 1,
+   "fetch_from": "sales_invoice.company",
+   "options": "Company"
+  },
+  {
+   "fieldname": "repack_entry",
+   "label": "Repack Stock Entry",
+   "fieldtype": "Data",
+   "read_only": 1,
+   "no_copy": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "submitted_by",
+   "label": "Kitchen Submitted By",
+   "fieldtype": "Data",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "items",
+   "label": "Invoice Items",
+   "fieldtype": "Table",
+   "reqd": 1,
+   "description": "Tick Replace for each affected line. Enter both quantities in the displayed units. Stores chooses the stock direction on the draft.",
+   "options": "Replacement Request Line"
+  },
+  {
+   "fieldname": "reason",
+   "label": "Reason",
+   "fieldtype": "Small Text",
+   "reqd": 1
+  },
+  {
+   "fieldname": "amended_from",
+   "label": "Amended From",
+   "fieldtype": "Link",
+   "read_only": 1,
+   "no_copy": 1,
+   "print_hide": 1,
+   "options": "Replacement Request"
+  }
+ ],
+ "field_order": [
+  "sales_invoice",
+  "company",
+  "repack_entry",
+  "submitted_by",
+  "items",
+  "reason",
+  "amended_from"
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "submit": 1,
+   "cancel": 1,
+   "amend": 1,
+   "print": 1
+  },
+  {
+   "role": "Replacement Kitchen",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "submit": 1,
+   "print": 1,
+   "if_owner": 1
+  },
+  {
+   "role": "Stock User",
+   "read": 1,
+   "print": 1
+  },
+  {
+   "role": "Stock Manager",
+   "read": 1,
+   "print": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "autoname": "format:RR-{YYYY}-{#####}",
+ "track_changes": 1,
+ "is_submittable": 1
+}

@@ -1,0 +1,162 @@
+"""Run standalone. No database or site writes."""
+from types import SimpleNamespace as NS, ModuleType
+from unittest.mock import Mock
+import sys
+import unittest
+
+
+class Row(NS):
+    def get(self, k, default=None):
+        return getattr(self, k, default)
+
+    def set(self, k, v):
+        setattr(self, k, v)
+
+    def update(self, d):
+        vars(self).update(d)
+
+    def append(self, k, d):
+        getattr(self, k).append(Row(**d))
+
+
+def fail(message):
+    raise ValueError(message)
+
+
+def number(x, p=None):
+    return round(float(x or 0), p) if p else float(x or 0)
+
+
+if __name__ == "__main__":
+    f = sys.modules["frappe"] = ModuleType("frappe")
+    f.throw = fail
+    f.whitelist = lambda: lambda fn: fn
+    sys.modules["frappe.model.document"] = NS(Document=Row)
+    sys.modules["frappe.utils"] = NS(cint=lambda x:int(x or 0), flt=number)
+    import replacement_request as rr
+
+
+class Kitchen(unittest.TestCase):
+    def setUp(self):
+        self.inv = Row(items=[Row(name=str(i), item_name=c, item_code=c, qty=25, stock_qty=25,
+            conversion_factor=1, stock_uom="Nos", uom="Nos", warehouse="Pastry - OFL")
+            for i,c in enumerate(["FG-PAS-265","FG-PAS-259","FG-PAS-255"])])
+        self.rows = [Row(invoice_row=str(i), replace_item=int(i<2), replace_qty=25 if i<2 else 0,
+                         replacement_item=c, replacement_qty=25 if i<2 else 0)
+                     for i,c in enumerate(["FG-PAS-260","FG-PAS-268",None])]
+        f.db = Row(sql=Mock(return_value=[]), exists=Mock(return_value=False),
+            get_value=lambda dt,*a,**kw: {"UOM":1,"Stock Entry Type":"Repack","Sales Invoice":1,"Bin":3}[dt])
+        f.get_cached_doc = lambda dt,c: Row(stock_uom="Nos", disabled=0, has_variants=0,
+            is_stock_item=1,item_name=c,description=c, cost_center="CC",stock_adjustment_account="GL")
+        f.get_meta = lambda dt:Row(has_field=lambda k: True)
+        f.flags = Row()
+        f.session = Row(user="Stores")
+        f.get_roles = lambda:["Stock User"]
+        self.req = Row(name="RR-1",company=rr.OFL,sales_invoice="SI",items=self.rows,docstatus=1,
+                       db_set=Mock(),owner="Kitchen",submitted_by="Kitchen",reason="Test",repack_entry="SE")
+        self.d = Row(docstatus=0,items=[],insert=Mock(),name="SE",is_new=lambda:False,
+                     get_doc_before_save=lambda:None,work_order=None,from_bom=0)
+        f.get_doc = lambda *a,**kw:self.req
+        f.new_doc = lambda dt:self.d
+        rr.validate_lines(self.rows,self.inv)
+
+    def post(self,direction=None,swap=False,change=False):
+        rr.create_repack(self.req)
+        self.d.set(rr.DIRECTION,direction)
+        self.d.get_doc_before_save = lambda:self.d
+        for line in self.d.items:
+            line.is_scrap_item=0
+            if swap:
+                line.s_warehouse,line.t_warehouse=line.t_warehouse,line.s_warehouse
+                line.is_finished_item=int(bool(line.t_warehouse))
+        if change:
+            self.d.items[0].transfer_qty+=1
+        rr.guard_repack(self.d,"before_submit")
+
+    def test_one_draft_two_pairs(self):
+        rr.create_repack(self.req)
+        self.d.insert.assert_called_once_with(ignore_permissions=True)
+        self.assertEqual((self.d.docstatus,self.d.purpose,len(self.d.items),self.d.get(rr.DIRECTION)),(0,"Repack",4,""))
+        self.req.db_set.assert_called_once_with("repack_entry","SE",update_modified=False)
+
+    def test_forward(self): self.post(rr.FORWARD)
+    def test_reverse(self): self.post(rr.REVERSE,True)
+    def test_missing_direction(self): self.assertRaises(ValueError,self.post)
+    def test_direction_conflict(self): self.assertRaises(ValueError,self.post,rr.REVERSE)
+    def test_changed_quantity(self): self.assertRaises(ValueError,self.post,rr.FORWARD,False,True)
+    def test_same_actor(self):
+        f.session.user="Kitchen"
+        self.assertRaises(ValueError,self.post,rr.FORWARD)
+    def test_no_stores_role(self):
+        f.get_roles=lambda:[]
+        self.assertRaises(ValueError,self.post,rr.FORWARD)
+    def test_excess(self):
+        self.rows[0].replace_qty=26
+        self.assertRaises(ValueError,rr.validate_lines,self.rows,self.inv)
+    def test_prior_submission(self):
+        f.db.sql.return_value=[Row(invoice_row="0",used=1)]
+        self.assertRaises(ValueError,rr.check_previous,self.req)
+    def test_duplicate(self):
+        f.db.exists.return_value=True
+        self.assertRaises(ValueError,rr.create_repack,self.req)
+    def test_invalid_uom(self):
+        self.rows[0].replacement_qty=0.5
+        self.assertRaises(ValueError,rr.validate_lines,self.rows,self.inv)
+    def test_partial(self):
+        self.rows[0].replace_qty=5
+        self.rows[0].replacement_qty=3
+        rr.validate_lines(self.rows,self.inv)
+        rr.create_repack(self.req)
+        rr.seed_rates(self.d)
+        self.assertEqual([x.qty for x in self.d.items],[5,3,25,25])
+        self.assertEqual(self.d.items[1].basic_rate,5)
+    def test_joy_repack(self):
+        self.req.items = self.rows[:1]
+        line = self.req.items[0]
+        line.item_code, line.original_stock_qty, line.original_stock_uom = "FG-BUT-087", 5, "Kg"
+        line.replacement_item, line.replacement_qty, line.replacement_uom = "FG-BUT-162", 40, "Nos"
+        warehouses = {"FG-BUT-087":"Cold Room - OFL", "FG-BUT-162":"Pastry - OFL"}
+        item_lookup = f.get_cached_doc
+        def lookup(dt, code):
+            item = item_lookup(dt, code)
+            item.item_defaults = [Row(company=rr.OFL,default_warehouse=warehouses[code])]
+            return item
+        f.get_cached_doc = lookup
+        db_get = f.db.get_value
+        f.db.get_value = lambda dt,*a,**kw: (Row(company=rr.OFL,disabled=0,is_group=0)
+                                              if dt=="Warehouse" else db_get(dt,*a,**kw))
+        self.post(rr.FORWARD)
+        rr.seed_rates(self.d)
+        source, target = self.d.items
+        self.assertEqual((source.s_warehouse,source.t_warehouse,source.qty,source.uom,source.is_finished_item),
+                         ("Cold Room - OFL",None,5,"Kg",0))
+        self.assertEqual((target.s_warehouse,target.t_warehouse,target.qty,target.uom,target.is_finished_item),
+                         (None,"Pastry - OFL",40,"Nos",1))
+        for r in self.d.items:
+            self.assertIsNone(r.expense_account)
+            self.assertIsNone(r.cost_center)
+            self.assertIsNone(r.get("basic_rate"))
+            self.assertIsNone(r.get("set_basic_rate_manually"))
+
+    def test_bad_location_falls_back(self):
+        item = Row(item_defaults=[Row(company=rr.OFL,default_warehouse="Old")])
+        for wh in (None, Row(company="Other"), Row(company=rr.OFL,disabled=1),
+                   Row(company=rr.OFL,disabled=0,is_group=1)):
+            f.db.get_value = Mock(return_value=wh)
+            self.assertEqual(rr.proposed_warehouse(item,rr.OFL,"Invoice WH"),"Invoice WH")
+
+    def test_manual_repack_unaffected(self):
+        self.d.items=[Row(item_code="x",t_warehouse="A"),Row(item_code="y",t_warehouse="B")]
+        rr.seed_rates(self.d)
+        rr.guard_repack(self.d,"before_submit")
+        self.assertIsNone(self.d.items[0].get("basic_rate"))
+
+    def test_failure_propagates(self):
+        self.d.insert.side_effect=ValueError("invalid draft")
+        self.assertRaises(ValueError,rr.create_repack,self.req)
+        self.assertIsNone(f.flags.kitchen_repack_insert)
+        self.req.db_set.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

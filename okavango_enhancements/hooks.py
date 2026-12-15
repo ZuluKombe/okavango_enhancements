@@ -588,3 +588,14 @@ override_whitelisted_methods = {
     "erpnext.utilities.doctype.rename_tool.rename_tool.upload":
         "okavango_enhancements.okavango_enhancements.doctype.okavango_customer_batch.okavango_customer_batch.standard_upload",
 }
+
+# Kitchen requests use ordinary Repack drafts, independent of the V4.3 workflow.
+_rr = "okavango_enhancements.okavango_enhancements.doctype.replacement_request.replacement_request"
+for _event in ("validate", "before_submit", "on_trash", "before_cancel"):
+    _events = doc_events.setdefault("Stock Entry", {})
+    _old = _events.get(_event, [])
+    _events[_event] = ([_old] if isinstance(_old, str) else list(_old)) + [_rr + ".guard_repack"]
+_rr_js = doctype_js.get("Stock Entry", [])
+doctype_js["Stock Entry"] = ([_rr_js] if isinstance(_rr_js, str) else list(_rr_js)) + ["public/js/kitchen_repack.js"]
+_rr_before = doc_events["Stock Entry"].get("before_validate", [])
+doc_events["Stock Entry"]["before_validate"] = ([_rr_before] if isinstance(_rr_before, str) else list(_rr_before)) + [_rr + ".seed_rates"]
