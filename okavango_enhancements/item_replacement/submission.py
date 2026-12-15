@@ -53,7 +53,12 @@ def require_store_company(company):
 def stock_position(actual, reserved, required):
 
     actual = flt(actual)
-    reserved = max(0, flt(reserved))
+    reserved = flt(reserved)
+    require(
+        math.isfinite(actual) and math.isfinite(reserved),
+        "Invalid warehouse stock balance."
+    )
+    reserved = max(0, reserved)
     required = flt(required)
 
     require(
@@ -426,9 +431,7 @@ def require_stock_clear(result):
         "Insufficient actual replacement stock."
     )
 
-    require(
-        not result.get("allocation_review_required"),
-        "Replacement stock allocation requires review. "
-        "Recorded reserved quantities must be investigated "
-        "before this stock can be issued."
-    )
+    # V4.3: ordinary sales reservations remain visible
+    # for allocation review but do not prevent posting.
+    # Actual stock sufficiency remains mandatory.
+    # Explicit stock commitments are checked separately.

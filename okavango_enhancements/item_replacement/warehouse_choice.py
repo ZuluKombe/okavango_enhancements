@@ -20,7 +20,8 @@ def available(bin_row):
         return 0
     if rate <= 0 or value <= 0:
         return 0
-    return max(0, actual - max(0, reserved))
+    # V4.3: ordinary sales reservations are advisory.
+    return max(0, actual)
 
 
 def check_candidate(item, qty, invoice, original, allocated=None):
@@ -37,7 +38,7 @@ def check_candidate(item, qty, invoice, original, allocated=None):
                if available(b) >= qty + (allocated or {}).get((item.name, b["warehouse"]), 0)]
     if not choices and allocated is not None:
         return None
-    require(choices, "No eligible warehouse has sufficient unreserved replacement stock.")
+    require(choices, "No eligible warehouse has sufficient actual replacement stock.")
     return original.warehouse if original.warehouse in choices else choices[0]
 
 
@@ -54,7 +55,7 @@ def check_choice(doc, row, lock=False):
     """ + (" FOR UPDATE" if lock else ""), (row.replacement_item, name), as_dict=True)
     qty = flt(row.replacement_qty)
     require(len(bins) == 1 and math.isfinite(qty) and qty > 0 and available(bins[0]) >= qty,
-            "Insufficient unreserved, valued stock in the selected warehouse. Choose another eligible warehouse.")
+            "Insufficient actual, valued stock in the selected warehouse. Choose another eligible warehouse.")
     return available(bins[0])
 
 
