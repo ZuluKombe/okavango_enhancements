@@ -579,3 +579,12 @@ for _replacement_dt, _replacement_method in {
         list(_replacement_existing)
         + [_replacement_guard]
     )
+
+
+# Keep customer approvals on the staging Rename Tool workflow.
+doctype_js["Rename Tool"] = "rename_tool.js"
+override_whitelisted_methods = {
+    **globals().get("override_whitelisted_methods", {}),
+    "erpnext.utilities.doctype.rename_tool.rename_tool.upload":
+        "okavango_enhancements.okavango_enhancements.doctype.okavango_customer_batch.okavango_customer_batch.standard_upload",
+}
