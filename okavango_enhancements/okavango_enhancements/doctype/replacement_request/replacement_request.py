@@ -88,16 +88,56 @@ def validate_lines(rows, inv):
             "An item cannot be both consumed and produced in the same Repack.")
 
 
+def check_delivery(invoice):
+    # Caller locks the invoice. Check direct and reverse links, including
+    # deliveries created from a shared order row before invoicing.
+    state = frappe.db.sql("""
+        SELECT custom_order_status FROM `tabSales Invoice`
+        WHERE name=%s FOR UPDATE
+    """, (invoice,))
+    require(state and (state[0][0] or "").strip().lower() not in
+            {"delivered", "dispatched", "collected", "partially delivered"},
+            "Invoice already dispatched or delivered. Ask Stores to review.")
+    direct = frappe.db.sql("""
+        SELECT name FROM `tabDelivery Note Item`
+        WHERE against_sales_invoice=%s AND docstatus=1 AND qty>0
+        LIMIT 1 FOR UPDATE
+    """, (invoice,))
+    require(not direct, "Submitted delivery exists for this invoice. Review with Stores.")
+    for link in ("d.si_detail=i.name", "d.parent=i.delivery_note",
+                 "d.so_detail=i.so_detail AND i.so_detail!=''"):
+        found = frappe.db.sql(f"""
+            SELECT d.name FROM `tabSales Invoice Item` i
+            JOIN `tabDelivery Note Item` d ON {link}
+            WHERE i.parent=%s AND d.docstatus=1 AND d.qty>0
+            LIMIT 1 FOR UPDATE
+        """, (invoice,))
+        require(not found, "Submitted delivery linked to this invoice or order line. Review with Stores.")
+
+
+def signature(row):
+    return (row.invoice_row, flt(row.replace_qty, 9),
+            row.replacement_item, flt(row.replacement_qty, 9))
+
+
 def check_previous(doc):
     # Parent invoice is locked first. Use current reads even under REPEATABLE READ.
+    check_delivery(doc.sales_invoice)
     previous = frappe.db.sql("""
-        SELECT r.invoice_row, SUM(r.replace_qty) AS used
+        SELECT p.name, r.invoice_row, r.replace_qty, r.replacement_item, r.replacement_qty
         FROM `tabReplacement Request` p
         JOIN `tabReplacement Request Line` r ON p.name=r.parent
         WHERE p.sales_invoice=%s AND p.docstatus=1 AND p.name!=%s AND r.replace_item=1
-        GROUP BY r.invoice_row FOR UPDATE
+        FOR UPDATE
     """, (doc.sales_invoice, doc.name), as_dict=True)
-    used = {r.invoice_row: flt(r.used) for r in previous}
+    used = Counter()
+    groups = {}
+    for row in previous:
+        used[row.invoice_row] += flt(row.replace_qty)
+        groups.setdefault(row.name, Counter())[signature(row)] += 1
+    selected = Counter(signature(row) for row in doc.items if row.replace_item)
+    require(selected not in groups.values(),
+            "An identical submitted Replacement Request exists. Review the existing request.")
     for r in doc.items:
         if r.replace_item:
             require(flt(used.get(r.invoice_row, 0) + flt(r.replace_qty), 9) <= r.qty,
@@ -272,6 +312,7 @@ def guard_repack(doc, method=None):
             "Stores stock access required.")
     require(frappe.db.get_value("Sales Invoice", req.sales_invoice, "docstatus", for_update=True) == 1,
             "Invoice is no longer submitted.")
+    check_delivery(req.sales_invoice)
     require(doc.get_doc_before_save() and doc.get_doc_before_save().get(DIRECTION) == doc.get(DIRECTION),
             "Save the selected direction and review the draft before posting.")
     reconcile_pairs(doc, req, verify_only=True)

@@ -44,7 +44,7 @@ class Kitchen(unittest.TestCase):
         self.rows = [Row(invoice_row=str(i), replace_item=int(i<2), replace_qty=25 if i<2 else 0,
                          replacement_item=c, replacement_qty=25 if i<2 else 0)
                      for i,c in enumerate(["FG-PAS-260","FG-PAS-268",None])]
-        f.db = Row(sql=Mock(return_value=[]), exists=Mock(return_value=False),
+        f.db = Row(sql=Mock(side_effect=lambda q,*a,**k: [("Ordered",)] if "custom_order_status" in q else []), exists=Mock(return_value=False),
             get_value=lambda dt,*a,**kw: {"UOM":1,"Stock Entry Type":"Repack","Sales Invoice":1,"Bin":3}[dt])
         f.get_cached_doc = lambda dt,c: Row(stock_uom="Nos", disabled=0, has_variants=0,
             is_stock_item=1,item_name=c,description=c, cost_center="CC",stock_adjustment_account="GL")
@@ -120,9 +120,54 @@ class Kitchen(unittest.TestCase):
     def test_excess(self):
         self.rows[0].replace_qty=26
         self.assertRaises(ValueError,rr.validate_lines,self.rows,self.inv)
+    def history(self, rows=(), status="Ordered", link=None):
+        def query(sql, *args, **kwargs):
+            if "custom_order_status" in sql:
+                return [(status,)]
+            if "tabReplacement Request" in sql:
+                self.assertIn("p.docstatus=1", sql)
+                self.assertIn("FOR UPDATE", sql)
+                return rows
+            self.assertIn("docstatus=1", sql)
+            return [("DN",)] if link and link in sql else []
+        f.db.sql.side_effect = query
+
+    def prior(self, idx, qty):
+        return Row(name="RR-old", invoice_row=str(idx), replace_qty=qty,
+                   replacement_item=self.rows[idx].replacement_item, replacement_qty=qty)
+
     def test_prior_submission(self):
-        f.db.sql.return_value=[Row(invoice_row="0",used=1)]
-        self.assertRaises(ValueError,rr.check_previous,self.req)
+        self.history([self.prior(0, 1)])
+        self.assertRaisesRegex(ValueError, "already cover", rr.check_previous, self.req)
+
+    def test_identical_reordered(self):
+        self.history([self.prior(1, 5), self.prior(0, 5)])
+        for row in self.rows[:2]:
+            row.replace_qty = row.replacement_qty = 5
+        self.assertRaisesRegex(ValueError, "identical", rr.check_previous, self.req)
+
+    def test_remaining_allowed(self):
+        self.history([self.prior(0, 5)])
+        self.rows[0].replace_qty = 20
+        rr.check_previous(self.req)
+
+    def test_after_cancellation(self):
+        self.history()
+        rr.check_previous(self.req)
+
+    def test_delivery_links(self):
+        for link in ("against_sales_invoice", "d.si_detail", "d.parent=i.delivery_note", "d.so_detail"):
+            self.history(link=link)
+            self.assertRaisesRegex(ValueError, "Submitted delivery", rr.check_previous, self.req)
+
+    def test_delivery_after_draft(self):
+        self.history(link="against_sales_invoice")
+        self.assertRaisesRegex(ValueError, "Submitted delivery", self.post, rr.FORWARD)
+
+    def test_dispatched(self):
+        self.history(status="Dispatched")
+        self.assertRaisesRegex(ValueError, "dispatched", rr.check_previous, self.req)
+
     def test_duplicate(self):
         f.db.exists.return_value=True
         self.assertRaises(ValueError,rr.create_repack,self.req)
