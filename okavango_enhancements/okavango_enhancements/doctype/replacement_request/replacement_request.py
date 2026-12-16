@@ -149,15 +149,14 @@ def check_previous(doc):
             "This invoice already has a legacy item replacement. Review before proceeding.")
 
 
-def pairs(req, direction):
-    require(direction in (FORWARD, REVERSE), "Stores must choose a Repack Direction before submission.")
+def pairs(req):
     for row in req.items:
         if not row.replace_item:
             continue
         original = (row.item_code, row.original_stock_qty, row.original_stock_uom)
         substitute = (row.replacement_item, row.replacement_qty, row.replacement_uom)
-        for consumed, item in [(True, original), (False, substitute)]:
-            yield (consumed if direction == FORWARD else not consumed), item, row.warehouse
+        yield False, original, row.warehouse
+        yield True, substitute, row.warehouse
 
 
 def proposed_warehouse(item, company, invoice_warehouse):
@@ -183,16 +182,16 @@ def create_repack(req):
     draft.company = req.company
     draft.stock_entry_type = draft.purpose = "Repack"
     draft.set(LINK, req.name)
-    draft.set(DIRECTION, "")
+    draft.set(DIRECTION, REVERSE)
     draft.from_warehouse = draft.to_warehouse = None
     draft.remarks = f"Kitchen request {req.name} / invoice {req.sales_invoice}. {req.reason}"
     for r in req.items:
         if r.replace_item:
             draft.remarks += (f"\nOriginal {r.item_code} ({r.original_stock_qty} {r.original_stock_uom})"
                               f" / substitute {r.replacement_item} ({r.replacement_qty} {r.replacement_uom})")
-    for consumed, (code, qty, unit), wh in pairs(req, FORWARD):
+    for consumed, (code, qty, unit), wh in pairs(req):
         item = stock_item(code)
-        wh = proposed_warehouse(item, req.company, wh)
+        wh = proposed_warehouse(item, req.company, wh) if consumed else wh
         # Leave accounting dimensions empty for StockEntry.validate_item to resolve
         # from each item's ERPNext defaults. Never copy the sample voucher's rates.
         draft.append("items", dict(item_code=code, item_name=item.item_name,
@@ -241,11 +240,12 @@ def seed_rates(doc, method=None):
 
 def reconcile_pairs(doc, req, *, verify_only=False):
     """Run after StockEntry.validate has priced each outgoing stock quantity."""
-    if len(doc.items) <= 2:
-        return  # Native single-output Repack valuation.
-    expected = list(pairs(req, doc.get(DIRECTION) or FORWARD))
+    require(doc.get(DIRECTION) == REVERSE,
+            "Kitchen Repacks must consume substitutes and receive originals. Refresh and correct the draft first.")
+    expected = list(pairs(req))
     require(len(expected) == len(doc.items), "Missing or extra Kitchen Repack rows.")
-    require(not doc.get("additional_costs") and not doc.get("total_additional_costs"),
+    if len(doc.items) > 2:
+        require(not doc.get("additional_costs") and not doc.get("total_additional_costs"),
             "Kitchen Repack pairs require zero additional costs.")
     for row, (out, (code, qty, unit), _) in zip(doc.items, expected):
         require(row.item_code == code and row.stock_uom == unit
@@ -254,6 +254,8 @@ def reconcile_pairs(doc, req, *, verify_only=False):
                 and bool(row.is_finished_item) != out and not row.get("is_scrap_item")
                 and not row.get("additional_cost"),
                 "Keep Kitchen items in request order with the requested stock quantities and direction.")
+    if len(doc.items) == 2:
+        return  # Keep native single-output valuation.
     paired = []
     for i in range(0, len(doc.items), 2):
         a, b = doc.items[i:i+2]
@@ -294,7 +296,7 @@ def guard_repack(doc, method=None):
             "Kitchen requests require an OFL Repack.")
     if frappe.flags.get("kitchen_repack_insert") is doc:
         require(doc.docstatus == 0, "Only a draft can be created.")
-        if method == "validate" and len(doc.items) > 2:
+        if method == "validate":
             reconcile_pairs(doc, frappe.get_doc(REQUEST, ref))
         return
     require(not doc.is_new(), "Create linked Repacks through Kitchen requests only.")
@@ -314,10 +316,10 @@ def guard_repack(doc, method=None):
             "Invoice is no longer submitted.")
     check_delivery(req.sales_invoice)
     require(doc.get_doc_before_save() and doc.get_doc_before_save().get(DIRECTION) == doc.get(DIRECTION),
-            "Save the selected direction and review the draft before posting.")
+            "Save the corrected Kitchen draft and review it before posting.")
     reconcile_pairs(doc, req, verify_only=True)
     expected = Counter((out, code, flt(qty, 9), unit)
-                       for out, (code, qty, unit), wh in pairs(req, doc.get(DIRECTION)))
+                       for out, (code, qty, unit), wh in pairs(req))
     actual = Counter()
     for r in doc.items:
         require(bool(r.s_warehouse) != bool(r.t_warehouse) and not r.is_scrap_item
@@ -342,10 +344,10 @@ def setup():
              read_only=1, no_copy=1, in_standard_filter=1, insert_after="stock_entry_type", depends_on="eval:doc."+LINK),
         dict(fieldname=DIRECTION, label="Repack Direction", fieldtype="Select",
              options="\n"+FORWARD+"\n"+REVERSE, insert_after=LINK, no_copy=1,
-             depends_on="eval:doc."+LINK, description="Stores must choose the direction before posting.")
+             depends_on="eval:doc."+LINK, read_only=1, description="Kitchen drafts consume substitutes and receive originals.")
     ]})
     frappe.clear_cache(doctype="Stock Entry")
-    return {"role": ROLE, "direction": "Stores chooses before posting", "automatic_posting": False}
+    return {"role": ROLE, "direction": "Automatic: consume substitute and receive original", "automatic_posting": False}
 
 
 def compare_sample():

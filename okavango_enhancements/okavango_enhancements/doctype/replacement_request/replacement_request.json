@@ -41,7 +41,7 @@
    "label": "Invoice Items",
    "fieldtype": "Table",
    "reqd": 1,
-   "description": "Tick Replace for each affected line. Enter both quantities in the displayed units. Stores chooses the stock direction on the draft.",
+   "description": "Tick Replace for each affected line. Enter both quantities in the displayed units. The Repack consumes substitutes and receives originals. Stores reviews and posts the draft.",
    "options": "Replacement Request Line"
   },
   {

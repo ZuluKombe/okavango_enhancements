@@ -103,20 +103,20 @@ class Kitchen(unittest.TestCase):
     def test_one_draft_two_pairs(self):
         rr.create_repack(self.req)
         self.d.insert.assert_called_once_with(ignore_permissions=True)
-        self.assertEqual((self.d.docstatus,self.d.purpose,len(self.d.items),self.d.get(rr.DIRECTION)),(0,"Repack",4,""))
+        self.assertEqual((self.d.docstatus,self.d.purpose,len(self.d.items),self.d.get(rr.DIRECTION)),(0,"Repack",4,rr.REVERSE))
         self.req.db_set.assert_called_once_with("repack_entry","SE",update_modified=False)
 
-    def test_forward(self): self.post(rr.FORWARD)
-    def test_reverse(self): self.post(rr.REVERSE,True)
+    def test_forward(self): self.assertRaisesRegex(ValueError, "consume substitutes", self.post, rr.FORWARD)
+    def test_reverse(self): self.post(rr.REVERSE)
     def test_missing_direction(self): self.assertRaises(ValueError,self.post)
-    def test_direction_conflict(self): self.assertRaises(ValueError,self.post,rr.REVERSE)
-    def test_changed_quantity(self): self.assertRaises(ValueError,self.post,rr.FORWARD,False,True)
+    def test_direction_conflict(self): self.assertRaises(ValueError,self.post,rr.REVERSE,True)
+    def test_changed_quantity(self): self.assertRaises(ValueError,self.post,rr.REVERSE,False,True)
     def test_same_actor(self):
         f.session.user="Kitchen"
-        self.assertRaises(ValueError,self.post,rr.FORWARD)
+        self.assertRaises(ValueError,self.post,rr.REVERSE)
     def test_no_stores_role(self):
         f.get_roles=lambda:[]
-        self.assertRaises(ValueError,self.post,rr.FORWARD)
+        self.assertRaises(ValueError,self.post,rr.REVERSE)
     def test_excess(self):
         self.rows[0].replace_qty=26
         self.assertRaises(ValueError,rr.validate_lines,self.rows,self.inv)
@@ -162,7 +162,7 @@ class Kitchen(unittest.TestCase):
 
     def test_delivery_after_draft(self):
         self.history(link="against_sales_invoice")
-        self.assertRaisesRegex(ValueError, "Submitted delivery", self.post, rr.FORWARD)
+        self.assertRaisesRegex(ValueError, "Submitted delivery", self.post, rr.REVERSE)
 
     def test_dispatched(self):
         self.history(status="Dispatched")
@@ -182,13 +182,13 @@ class Kitchen(unittest.TestCase):
         rr.seed_rates(self.d)
         self.assertEqual([x.qty for x in self.d.items],[5,3,25,25])
         self.price()
-        self.assertEqual(self.d.items[1].basic_rate,5)
+        self.assertEqual(self.d.items[0].basic_rate,9/5)
 
     def test_existing_reverse_draft(self):
         for row, qty in zip(self.rows, (5, 10)):
             row.replace_qty = row.replacement_qty = qty
         rr.validate_lines(self.rows, self.inv)
-        self.post(rr.REVERSE, True)
+        self.post(rr.REVERSE)
         d = self.d
         d.items[2].basic_rate = 2.903520113
         self.price((0.937325, 2.92254))
@@ -201,15 +201,15 @@ class Kitchen(unittest.TestCase):
         self.assertEqual(d.items[2].amount, 40)
 
     def test_shift_between_pairs_blocked(self):
-        self.post(rr.FORWARD)
-        self.d.items[1].amount += 1
-        self.d.items[3].amount -= 1
+        self.post(rr.REVERSE)
+        self.d.items[0].amount += 1
+        self.d.items[2].amount -= 1
         self.assertRaises(ValueError, rr.guard_repack, self.d, "before_submit")
 
     def test_reordered_outputs_blocked(self):
-        self.post(rr.FORWARD)
+        self.post(rr.REVERSE)
         rows = self.d.items
-        rows[1], rows[3] = rows[3], rows[1]
+        rows[0], rows[2] = rows[2], rows[0]
         self.assertRaises(ValueError, self.price)
 
     def test_insert_and_mixed_units(self):
@@ -219,15 +219,15 @@ class Kitchen(unittest.TestCase):
         self.rows[0].original_stock_uom = "Kg"
         rr.create_repack(self.req)
         f.flags.kitchen_repack_insert = self.d
-        self.price((63.638, 2))
-        self.assertEqual(self.d.items[1].basic_rate, 318.19 / 40)
+        self.price((7.95475, 2))
+        self.assertEqual(self.d.items[0].basic_rate, 318.19 / 5)
 
     def test_unpriced_input_blocked(self):
-        self.post(rr.FORWARD)
+        self.post(rr.REVERSE)
         self.assertRaises(ValueError, self.price, (0, 3))
 
     def test_additional_cost_blocked(self):
-        self.post(rr.FORWARD)
+        self.post(rr.REVERSE)
         self.d.total_additional_costs = 1
         self.assertRaises(ValueError, self.price)
 
@@ -246,13 +246,13 @@ class Kitchen(unittest.TestCase):
         db_get = f.db.get_value
         f.db.get_value = lambda dt,*a,**kw: (Row(company=rr.OFL,disabled=0,is_group=0)
                                               if dt=="Warehouse" else db_get(dt,*a,**kw))
-        self.post(rr.FORWARD)
+        self.post(rr.REVERSE)
         rr.seed_rates(self.d)
-        source, target = self.d.items
+        target, source = self.d.items
         self.assertEqual((source.s_warehouse,source.t_warehouse,source.qty,source.uom,source.is_finished_item),
-                         ("Cold Room - OFL",None,5,"Kg",0))
+                         ("Pastry - OFL",None,40,"Nos",0))
         self.assertEqual((target.s_warehouse,target.t_warehouse,target.qty,target.uom,target.is_finished_item),
-                         (None,"Pastry - OFL",40,"Nos",1))
+                         (None,"Pastry - OFL",5,"Kg",1))
         for r in self.d.items:
             self.assertIsNone(r.expense_account)
             self.assertIsNone(r.cost_center)
@@ -265,6 +265,20 @@ class Kitchen(unittest.TestCase):
                    Row(company=rr.OFL,disabled=0,is_group=1)):
             f.db.get_value = Mock(return_value=wh)
             self.assertEqual(rr.proposed_warehouse(item,rr.OFL,"Invoice WH"),"Invoice WH")
+
+    def test_single_wrong_stock_flow(self):
+        self.req.items = self.rows[:1]
+        self.assertRaisesRegex(ValueError, "request order", self.post, rr.REVERSE, True)
+
+    def test_legacy_draft_requires_save(self):
+        self.post(rr.REVERSE)
+        self.d.get_doc_before_save = lambda: Row(custom_repack_direction="")
+        self.assertRaisesRegex(ValueError, "Save the corrected", rr.guard_repack, self.d, "before_submit")
+
+    def test_legacy_cancellation(self):
+        rr.create_repack(self.req)
+        self.d.set(rr.DIRECTION, rr.FORWARD)
+        rr.guard_repack(self.d, "before_cancel")
 
     def test_manual_repack_unaffected(self):
         self.d.items=[Row(item_code="x",t_warehouse="A"),Row(item_code="y",t_warehouse="B")]
