@@ -44,7 +44,7 @@ class Kitchen(unittest.TestCase):
         self.rows = [Row(invoice_row=str(i), replace_item=int(i<2), replace_qty=25 if i<2 else 0,
                          replacement_item=c, replacement_qty=25 if i<2 else 0)
                      for i,c in enumerate(["FG-PAS-260","FG-PAS-268",None])]
-        f.db = Row(sql=Mock(side_effect=lambda q,*a,**k: [("Ordered",)] if "custom_order_status" in q else []), exists=Mock(return_value=False),
+        f.db = Row(sql=Mock(side_effect=lambda q,*a,**k: [("Ordered",)] if "custom_order_status" in q else ([Row(actual_qty=10000, valuation_rate=3, stock_value=30000)] if "tabBin" in q else [])), exists=Mock(return_value=False),
             get_value=lambda dt,*a,**kw: {"UOM":1,"Stock Entry Type":"Repack","Sales Invoice":1,"Bin":3}[dt])
         f.get_cached_doc = lambda dt,c: Row(stock_uom="Nos", disabled=0, has_variants=0,
             is_stock_item=1,item_name=c,description=c, cost_center="CC",stock_adjustment_account="GL")
@@ -120,8 +120,96 @@ class Kitchen(unittest.TestCase):
     def test_excess(self):
         self.rows[0].replace_qty=26
         self.assertRaises(ValueError,rr.validate_lines,self.rows,self.inv)
+
+    def split_rows(self):
+        self.inv.items[0].qty = self.inv.items[0].stock_qty = 50
+        self.rows[0].replace_qty = self.rows[0].replacement_qty = 25
+        self.rows.append(Row(invoice_row="0", replace_item=1, replace_qty=25,
+                             replacement_item="FG-PAS-269", replacement_qty=25))
+
+    def test_split_allowed(self):
+        self.split_rows()
+        rr.validate_lines(self.rows, self.inv)
+        rr.check_previous(self.req)
+        rr.create_repack(self.req)
+        self.price((3, 4, 5))
+        self.assertEqual(self.d.value_difference, 0)
+        self.assertEqual(sum(r.qty for r in self.d.items if r.t_warehouse and
+                             r.item_code == self.rows[0].item_code), 50)
+
+    def consolidated_case(self, quantities):
+        self.inv.items[0].qty = self.inv.items[0].stock_qty = 50
+        self.rows[1].replace_item = 0
+        self.rows[1].replace_qty = self.rows[1].replacement_qty = 0
+        self.rows[1].replacement_item = None
+        self.rows[0].replace_qty = self.rows[0].replacement_qty = quantities[0]
+        for i, qty in enumerate(quantities[1:]):
+            self.rows.append(Row(invoice_row="0", replace_item=1, replace_qty=qty,
+                                 replacement_item="SUB-" + str(i), replacement_qty=qty))
+        rr.validate_lines(self.rows, self.inv)
+        rr.check_previous(self.req)
+        rr.create_repack(self.req)
+        self.d.get_doc_before_save = lambda: self.d
+        for row in self.d.items:
+            row.is_scrap_item = 0
+        self.price(tuple(range(3, 3 + len(quantities))))
+        return self.d
+
+    def test_consolidated_two_substitutes(self):
+        d = self.consolidated_case((25, 25))
+        self.assertEqual(len(d.items), 3)
+        targets = [r for r in d.items if r.t_warehouse]
+        self.assertEqual(len(targets), 1)
+        self.assertEqual(targets[0].item_code, self.rows[0].item_code)
+        self.assertEqual(targets[0].transfer_qty, 50)
+        self.assertEqual(targets[0].basic_rate, 3.5)
+        self.assertEqual(d.total_incoming_value, 175)
+        self.assertEqual(d.total_outgoing_value, 175)
+        self.assertEqual(d.value_difference, 0)
+        rr.guard_repack(d, "before_submit")
+
+    def test_consolidated_three_substitutes(self):
+        d = self.consolidated_case((20, 20, 10))
+        self.assertEqual(len(d.items), 4)
+        self.assertEqual([r.transfer_qty for r in d.items if r.t_warehouse], [50])
+        self.assertEqual(d.total_incoming_value, 190)
+        self.assertEqual(d.value_difference, 0)
+        rr.guard_repack(d, "before_submit")
+
+    def test_consolidated_partial(self):
+        d = self.consolidated_case((25, 15))
+        self.assertEqual([r.transfer_qty for r in d.items if r.t_warehouse], [40])
+        rr.guard_repack(d, "before_submit")
+
+    def test_consolidated_quantity_tampering(self):
+        d = self.consolidated_case((25, 25))
+        d.items[0].transfer_qty += 1
+        self.assertRaises(ValueError, rr.guard_repack, d, "before_submit")
+
+    def test_consolidated_value_tampering(self):
+        d = self.consolidated_case((25, 25))
+        d.items[0].amount += 1
+        self.assertRaises(ValueError, rr.guard_repack, d, "before_submit")
+
+    def test_consolidated_same_actor(self):
+        d = self.consolidated_case((25, 25))
+        f.session.user = "Kitchen"
+        self.assertRaises(ValueError, rr.guard_repack, d, "before_submit")
+
+    def test_split_excess(self):
+        self.split_rows()
+        self.rows[-1].replace_qty = 26
+        self.assertRaisesRegex(ValueError, "Combined replacement", rr.validate_lines, self.rows, self.inv)
+
+    def test_split_prior_excess(self):
+        self.split_rows()
+        rr.validate_lines(self.rows, self.inv)
+        self.history([self.prior(0, 1)])
+        self.assertRaisesRegex(ValueError, "already cover", rr.check_previous, self.req)
     def history(self, rows=(), status="Ordered", link=None):
         def query(sql, *args, **kwargs):
+            if "tabBin" in sql:
+                return [Row(actual_qty=10000, valuation_rate=3, stock_value=30000)]
             if "custom_order_status" in sql:
                 return [(status,)]
             if "tabReplacement Request" in sql:
@@ -285,6 +373,68 @@ class Kitchen(unittest.TestCase):
         rr.seed_rates(self.d)
         rr.guard_repack(self.d,"before_submit")
         self.assertIsNone(self.d.items[0].get("basic_rate"))
+
+    def stock_case(self, actual, separate=False, rate=3):
+        d = Row(company=rr.OFL, items=[
+            Row(item_code="BEEF", s_warehouse="A", transfer_qty=25),
+            Row(item_code="BEEF", s_warehouse="B" if separate else "A", transfer_qty=30)])
+        f.db.sql = Mock(return_value=[Row(actual_qty=actual, valuation_rate=rate, stock_value=120)])
+        return d
+
+    def test_combined_stock_shortage(self):
+        d = self.stock_case(40)
+        self.assertRaisesRegex(ValueError, "combined quantity", rr.check_combined_stock, d)
+
+    def test_combined_stock_exact(self):
+        d = self.stock_case(55)
+        rr.check_combined_stock(d)
+        self.assertEqual(f.db.sql.call_count, 1)
+        self.assertIn("FOR UPDATE", f.db.sql.call_args.args[0])
+
+    def test_combined_stock_separate_warehouses(self):
+        rr.check_combined_stock(self.stock_case(40, separate=True))
+        self.assertEqual(f.db.sql.call_count, 2)
+
+    def test_combined_stock_unvalued(self):
+        self.assertRaises(ValueError, rr.check_combined_stock, self.stock_case(55, rate=0))
+
+    def test_combined_stock_missing_bin(self):
+        d = self.stock_case(55)
+        f.db.sql.return_value = []
+        self.assertRaises(ValueError, rr.check_combined_stock, d)
+
+    def test_combined_stock_posting_guard(self):
+        self.post(rr.REVERSE)
+        old = f.db.sql.side_effect
+        f.db.sql.side_effect = lambda q,*a,**kw: ([Row(actual_qty=1, valuation_rate=3, stock_value=3)] if "tabBin" in q else old(q,*a,**kw))
+        self.assertRaisesRegex(ValueError, "combined quantity", rr.guard_repack, self.d, "before_submit")
+
+    def test_v15_target_warehouse(self):
+        d = self.consolidated_case((25, 25))
+        d.items[0].t_warehouse = "Other Warehouse"
+        self.assertRaisesRegex(ValueError, "receiving warehouse", rr.guard_repack, d, "before_submit")
+
+    def test_v15_manual_outgoing_rate(self):
+        d = self.consolidated_case((25, 25))
+        d.items[1].set_basic_rate_manually = 1
+        self.assertRaisesRegex(ValueError, "ERPNext valuation", rr.guard_repack, d, "before_submit")
+
+    def test_v15_zero_outgoing_rate_override(self):
+        d = self.consolidated_case((25, 25))
+        d.items[1].allow_zero_valuation_rate = 1
+        self.assertRaisesRegex(ValueError, "ERPNext valuation", rr.guard_repack, d, "before_submit")
+
+    def test_v15_single_target_warehouse(self):
+        self.req.items = self.rows[:1]
+        self.post(rr.REVERSE)
+        self.d.items[0].t_warehouse = "Other Warehouse"
+        self.assertRaisesRegex(ValueError, "receiving warehouse", rr.guard_repack, self.d, "before_submit")
+
+    def test_v15_single_manual_rate(self):
+        self.req.items = self.rows[:1]
+        self.post(rr.REVERSE)
+        self.d.items[1].set_basic_rate_manually = 1
+        self.assertRaisesRegex(ValueError, "ERPNext valuation", rr.guard_repack, self.d, "before_submit")
 
     def test_failure_propagates(self):
         self.d.insert.side_effect=ValueError("invalid draft")
