@@ -14,6 +14,47 @@
             const grid = frm.fields_dict.items.grid;
             grid.cannot_add_rows = true;
             grid.cannot_delete_rows = true;
+            if (frm.doc.docstatus === 0) {
+                frm.add_custom_button(__("Split Replacement"), () => {
+                    const rows = (frm.doc.items || []).filter(r => Number(r.replace_item));
+                    if (!rows.length) return frappe.msgprint(__("Tick Replace on an invoice item first."));
+                    const choices = rows.map(r => ({label: `${r.idx}: ${r.item_code} (${r.replace_qty})`, value: r.name}));
+                    frappe.prompt([
+                        {fieldname: "row", fieldtype: "Select", label: __("Allocation"), options: choices, reqd: 1},
+                        {fieldname: "qty", fieldtype: "Float", label: __("Original quantity to split off"), reqd: 1}
+                    ], v => {
+                        const r = frm.doc.items.find(x => x.name === v.row);
+                        const qty = Number(v.qty);
+                        if (!r || !Number(r.replace_item) || !Number.isFinite(qty) || qty <= 0 || qty >= Number(r.replace_qty)) {
+                            return frappe.msgprint(__("Split quantity must be positive and smaller than the selected allocation."));
+                        }
+                        frm.add_child("items", {
+                            invoice_row: r.invoice_row, item_code: r.item_code, item_name: r.item_name,
+                            qty: r.qty, uom: r.uom, warehouse: r.warehouse, original_stock_uom: r.original_stock_uom,
+                            replace_item: 1, original_item: r.item_code, replace_qty: qty, replacement_qty: 0
+                        });
+                        r.replace_qty = Number(r.replace_qty) - qty;
+                        r.replacement_qty = 0;
+                        frm.dirty();
+                        frm.refresh_field("items");
+                        frappe.msgprint(__("Enter substitute quantities for both allocations before saving."));
+                    }, __("Split Replacement"), __("Split"));
+                });
+                frm.add_custom_button(__("Remove Split"), () => {
+                    const rows = frm.doc.items || [];
+                    const extra = rows.filter((r, i) => rows.findIndex(x => x.invoice_row === r.invoice_row) !== i);
+                    if (!extra.length) return frappe.msgprint(__("No additional allocations to remove."));
+                    frappe.prompt([{fieldname: "row", fieldtype: "Select", label: __("Additional allocation"),
+                        options: extra.map(r => ({label: `${r.idx}: ${r.item_code}`, value: r.name})), reqd: 1}], v => {
+                        const r = frm.doc.items.find(x => x.name === v.row);
+                        if (!r || frm.doc.items.find(x => x.invoice_row === r.invoice_row) === r) return;
+                        frappe.model.clear_doc(r.doctype, r.name);
+                        frm.doc.items.forEach((x, i) => { x.idx = i + 1; });
+                        frm.dirty();
+                        frm.refresh_field("items");
+                    }, __("Remove Split"), __("Remove"));
+                });
+            }
             if (frm.doc.docstatus === 1 && frm.doc.repack_entry) {
                 frm.set_intro(__("Repack created for Stores. Check its status before any further action."), "blue");
                 if (frappe.model.can_read("Stock Entry")) {
@@ -38,7 +79,10 @@
             const row = locals[cdt][cdn];
             const selected = Number(row.replace_item);
             row.original_item = selected ? row.item_code : "";
-            row.replace_qty = selected ? row.qty : 0;
+            const allocated = (frm.doc.items || []).filter(x => x !== row &&
+                x.invoice_row === row.invoice_row && Number(x.replace_item))
+                .reduce((total, x) => total + Number(x.replace_qty || 0), 0);
+            row.replace_qty = selected ? Math.max(0, Number(row.qty) - allocated) : 0;
             if (!selected) {
                 row.replacement_item = row.replacement_uom = "";
                 row.replacement_qty = 0;

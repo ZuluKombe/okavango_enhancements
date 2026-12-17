@@ -57,9 +57,11 @@ def stock_item(code):
 
 def validate_lines(rows, inv):
     source = {r.name: r for r in inv.items}
-    require(len(rows) == len(source) and {r.invoice_row for r in rows} == set(source),
+    require({r.invoice_row for r in rows} == set(source),
             "Invoice rows changed. Choose the invoice again.")
     chosen = []
+    allocated = Counter()
+    allocated_stock = Counter()
     for row in rows:
         src = source[row.invoice_row]
         row.update(values(src))
@@ -80,6 +82,12 @@ def validate_lines(rows, inv):
         row.original_item = src.item_code
         row.original_stock_qty = positive(flt(flt(row.replace_qty) * flt(src.conversion_factor), 9), src.stock_uom)
         require(row.original_stock_qty <= flt(src.stock_qty), "Stock quantity exceeds invoice.")
+        allocated[row.invoice_row] += flt(row.replace_qty)
+        allocated_stock[row.invoice_row] += row.original_stock_qty
+        require(flt(allocated[row.invoice_row], 9) <= flt(src.qty, 9),
+                f"Combined replacement quantity exceeds invoice quantity for {src.item_code}.")
+        require(flt(allocated_stock[row.invoice_row], 9) <= flt(src.stock_qty, 9),
+                f"Combined stock quantity exceeds invoice quantity for {src.item_code}.")
         row.replacement_uom = substitute.stock_uom
         positive(row.replacement_qty, row.replacement_uom)
         chosen.append(row)
@@ -140,7 +148,8 @@ def check_previous(doc):
             "An identical submitted Replacement Request exists. Review the existing request.")
     for r in doc.items:
         if r.replace_item:
-            require(flt(used.get(r.invoice_row, 0) + flt(r.replace_qty), 9) <= r.qty,
+            used[r.invoice_row] += flt(r.replace_qty)
+            require(flt(used[r.invoice_row], 9) <= flt(r.qty, 9),
                     f"Previous requests already cover this quantity of {r.item_code}.")
     if frappe.db.exists("DocType", "Okavango Item Replacement"):
         require(not frappe.db.exists("Okavango Item Replacement", {
@@ -157,6 +166,27 @@ def pairs(req):
         substitute = (row.replacement_item, row.replacement_qty, row.replacement_uom)
         yield False, original, row.warehouse
         yield True, substitute, row.warehouse
+
+
+def repack_groups(req):
+    """One finished row per invoice line; retain independent substitute rows."""
+    groups = {}
+    for row in req.items:
+        if row.replace_item:
+            groups.setdefault(row.invoice_row, []).append(row)
+    for rows in groups.values():
+        first = rows[0]
+        target = (False, (first.item_code,
+                  flt(sum(flt(r.original_stock_qty) for r in rows), 9),
+                  first.original_stock_uom), first.warehouse)
+        sources = [(True, (r.replacement_item, r.replacement_qty,
+                    r.replacement_uom), r.warehouse) for r in rows]
+        yield [target] + sources
+
+
+def repack_rows(req):
+    for group in repack_groups(req):
+        yield from group
 
 
 def proposed_warehouse(item, company, invoice_warehouse):
@@ -189,7 +219,7 @@ def create_repack(req):
         if r.replace_item:
             draft.remarks += (f"\nOriginal {r.item_code} ({r.original_stock_qty} {r.original_stock_uom})"
                               f" / substitute {r.replacement_item} ({r.replacement_qty} {r.replacement_uom})")
-    for consumed, (code, qty, unit), wh in pairs(req):
+    for consumed, (code, qty, unit), wh in repack_rows(req):
         item = stock_item(code)
         wh = proposed_warehouse(item, req.company, wh) if consumed else wh
         # Leave accounting dimensions empty for StockEntry.validate_item to resolve
@@ -242,47 +272,86 @@ def reconcile_pairs(doc, req, *, verify_only=False):
     """Run after StockEntry.validate has priced each outgoing stock quantity."""
     require(doc.get(DIRECTION) == REVERSE,
             "Kitchen Repacks must consume substitutes and receive originals. Refresh and correct the draft first.")
-    expected = list(pairs(req))
+    expected = list(repack_rows(req))
     require(len(expected) == len(doc.items), "Missing or extra Kitchen Repack rows.")
     if len(doc.items) > 2:
         require(not doc.get("additional_costs") and not doc.get("total_additional_costs"),
             "Kitchen Repack pairs require zero additional costs.")
-    for row, (out, (code, qty, unit), _) in zip(doc.items, expected):
+    for row, (out, (code, qty, unit), warehouse) in zip(doc.items, expected):
         require(row.item_code == code and row.stock_uom == unit
                 and flt(row.transfer_qty, 9) == flt(qty, 9) > 0
                 and bool(row.s_warehouse) == out and bool(row.t_warehouse) != out
                 and bool(row.is_finished_item) != out and not row.get("is_scrap_item")
                 and not row.get("additional_cost"),
                 "Keep Kitchen items in request order with the requested stock quantities and direction.")
+        if out:
+            require(not cint(row.get("set_basic_rate_manually"))
+                    and not cint(row.get("allow_zero_valuation_rate")),
+                    "Outgoing Kitchen stock must use ERPNext valuation.")
+        else:
+            require(row.t_warehouse == warehouse,
+                    "Original receiving warehouse must match the invoice warehouse.")
     if len(doc.items) == 2:
         return  # Keep native single-output valuation.
     paired = []
-    for i in range(0, len(doc.items), 2):
-        a, b = doc.items[i:i+2]
-        source, target = (a, b) if a.s_warehouse else (b, a)
-        cost = flt(source.basic_amount, source.precision("basic_amount"))
-        require(isfinite(cost) and cost > 0 and flt(source.basic_rate) > 0,
-                f"Missing outgoing value for {source.item_code}. Review with Stores.")
+    offset = 0
+    for group in repack_groups(req):
+        target = doc.items[offset]
+        sources = doc.items[offset + 1:offset + len(group)]
+        offset += len(group)
+        costs = []
+        for source in sources:
+            cost = flt(source.basic_amount, source.precision("basic_amount"))
+            require(isfinite(cost) and cost > 0 and isfinite(flt(source.basic_rate))
+                    and flt(source.basic_rate) > 0,
+                    f"Missing outgoing value for {source.item_code}. Review with Stores.")
+            costs.append(cost)
+        cost = flt(sum(costs), target.precision("basic_amount"))
         rate = cost / flt(target.transfer_qty)
         if not verify_only:
             target.set_basic_rate_manually = 1
             target.basic_rate = rate
             target.basic_amount = flt(rate * flt(target.transfer_qty), target.precision("basic_amount"))
-        paired.append((source, target, cost, rate))
+        paired.append((sources, costs, target, cost, rate))
     if not verify_only:
         doc.update_valuation_rate()
         doc.set_total_incoming_outgoing_value()
         doc.set_total_amount()
-    for source, target, cost, rate in paired:
+    for sources, costs, target, cost, rate in paired:
         require(target.set_basic_rate_manually and flt(target.basic_rate, 9) == flt(rate, 9)
                 and flt(target.valuation_rate, 9) == flt(rate, 9)
-                and source.amount == target.amount == target.basic_amount == cost,
-                f"Unbalanced Kitchen Repack pair {source.item_code} / {target.item_code}.")
+                and all(source.amount == value for source, value in zip(sources, costs))
+                and target.amount == target.basic_amount == cost,
+                f"Unbalanced Kitchen Repack group for {target.item_code}.")
     precision = doc.precision("value_difference")
-    total = flt(sum(pair[2] for pair in paired), precision)
+    total = flt(sum(group[3] for group in paired), precision)
     require(flt(doc.total_incoming_value, precision) == flt(doc.total_outgoing_value, precision) == total
             and flt(doc.value_difference, precision) == 0,
             "Kitchen Repack values must balance before posting.")
+
+
+def check_combined_stock(doc):
+    """Check current actual valued stock, grouped by item and source warehouse."""
+    totals = Counter()
+    for row in doc.items:
+        if not row.s_warehouse:
+            continue
+        qty = flt(row.transfer_qty)
+        require(isfinite(qty) and qty > 0, "Invalid outgoing stock quantity.")
+        totals[(row.item_code, row.s_warehouse)] += qty
+    for (code, warehouse), qty in sorted(totals.items()):
+        bins = frappe.db.sql("""
+            SELECT b.actual_qty, b.valuation_rate, b.stock_value
+            FROM `tabBin` b JOIN `tabWarehouse` w ON w.name=b.warehouse
+            WHERE b.item_code=%s AND b.warehouse=%s AND w.company=%s
+              AND w.disabled=0 AND w.is_group=0 FOR UPDATE
+        """, (code, warehouse, doc.company), as_dict=True)
+        require(len(bins) == 1, f"No eligible stock bin for {code} in {warehouse}.")
+        actual, rate, value = (flt(bins[0].get(k)) for k in
+                               ("actual_qty", "valuation_rate", "stock_value"))
+        require(all(isfinite(x) for x in (actual, rate, value, qty))
+                and rate > 0 and value > 0 and flt(actual, 9) >= flt(qty, 9),
+                f"Insufficient actual valued stock for combined quantity of {code} in {warehouse}.")
 
 
 def guard_repack(doc, method=None):
@@ -319,7 +388,7 @@ def guard_repack(doc, method=None):
             "Save the corrected Kitchen draft and review it before posting.")
     reconcile_pairs(doc, req, verify_only=True)
     expected = Counter((out, code, flt(qty, 9), unit)
-                       for out, (code, qty, unit), wh in pairs(req))
+                       for out, (code, qty, unit), wh in repack_rows(req))
     actual = Counter()
     for r in doc.items:
         require(bool(r.s_warehouse) != bool(r.t_warehouse) and not r.is_scrap_item
@@ -328,6 +397,7 @@ def guard_repack(doc, method=None):
         actual[(bool(r.s_warehouse), r.item_code, flt(r.transfer_qty, 9), r.stock_uom)] += 1
     require(not doc.work_order and not doc.from_bom, "Use a Repack without a Work Order or BOM.")
     require(actual == expected, "Repack rows must match the selected direction and request quantities.")
+    check_combined_stock(doc)
 
 
 def setup():
