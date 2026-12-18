@@ -76,6 +76,7 @@ def scan():
             "tax_id",
             "disabled",
             "creation",
+            "modified",
             *PHONE_FIELDS,
         ],
         order_by="creation asc, name asc",
@@ -157,6 +158,9 @@ def scan():
             ),
         )[0]
 
+        if tax_ids and not str(destination.tax_id or "").strip():
+            reasons.append("Destination missing source Tax ID")
+
         sources = [
             c.name
             for c in members
@@ -179,6 +183,7 @@ def scan():
                         str(c.tax_id or "").strip()
                     ),
                     "disabled": c.disabled,
+                    "modified": str(c.get("modified") or ""),
                 }
                 for c in members
             ],

@@ -328,3 +328,52 @@ class TestBatchGeneration(unittest.TestCase):
 
         with self.assertRaises(ValueError):
             self.generate([self.group, second])
+class TestFinalSafetyProtections(TestDuplicateScanner):
+
+    def test_disabled_source_tax_id_protected(self):
+        records = [
+            customer(
+                "KEEP-001", "Customer One", "0971234567"
+            ),
+            customer(
+                "SOURCE-001", "Customer Two", "0971234567",
+                disabled=1,
+                tax_id="1000000001",
+            ),
+        ]
+
+        result = self.run_scan(records)
+        group = result["groups"][0]
+
+        self.assertEqual(group["status"], "Review Required")
+        self.assertIn(
+            "Destination missing source Tax ID",
+            group["reasons"],
+        )
+
+
+class TestModifiedApprovalProtection(TestBatchGeneration):
+
+    def test_modified_customer_blocked(self):
+        self.group["customers"] = [
+            {
+                "id": "KEEP-001",
+                "modified": "2026-12-18 10:00:00",
+            }
+        ]
+
+        approved = {
+            self.phone: {
+                "destination": self.group["destination"],
+                "sources": list(self.group["sources"]),
+                "customers": [
+                    {
+                        "id": "KEEP-001",
+                        "modified": "2026-12-18 09:00:00",
+                    }
+                ],
+            }
+        }
+
+        with self.assertRaises(ValueError):
+            self.generate([self.group], approved=approved)
