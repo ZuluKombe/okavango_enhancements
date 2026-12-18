@@ -591,3 +591,13 @@ _rr_js = doctype_js.get("Stock Entry", [])
 doctype_js["Stock Entry"] = ([_rr_js] if isinstance(_rr_js, str) else list(_rr_js)) + ["public/js/kitchen_repack.js"]
 _rr_before = doc_events["Stock Entry"].get("before_validate", [])
 doc_events["Stock Entry"]["before_validate"] = ([_rr_before] if isinstance(_rr_before, str) else list(_rr_before)) + [_rr + ".seed_rates"]
+# Native Rename Tool V2.1 customer duplicate scanner
+doctype_js = globals().get("doctype_js", {})
+
+_rename_js = doctype_js.get("Rename Tool", [])
+
+doctype_js["Rename Tool"] = (
+    [_rename_js]
+    if isinstance(_rename_js, str)
+    else list(_rename_js)
+) + ["rename_tool_v2.js"]
