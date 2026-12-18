@@ -20,7 +20,8 @@
                     if (!rows.length) return frappe.msgprint(__("Tick Replace on an invoice item first."));
                     const choices = rows.map(r => ({label: `${r.idx}: ${r.item_code} (${r.replace_qty})`, value: r.name}));
                     frappe.prompt([
-                        {fieldname: "row", fieldtype: "Select", label: __("Allocation"), options: choices, reqd: 1},
+                        {fieldname: "row", fieldtype: "Select", label: __("Allocation"), options: choices,
+                            default: choices.length === 1 ? choices[0].value : "", reqd: 1},
                         {fieldname: "qty", fieldtype: "Float", label: __("Original quantity to split off"), reqd: 1}
                     ], v => {
                         const r = frm.doc.items.find(x => x.name === v.row);
@@ -45,6 +46,7 @@
                     const extra = rows.filter((r, i) => rows.findIndex(x => x.invoice_row === r.invoice_row) !== i);
                     if (!extra.length) return frappe.msgprint(__("No additional allocations to remove."));
                     frappe.prompt([{fieldname: "row", fieldtype: "Select", label: __("Additional allocation"),
+                        default: extra.length === 1 ? extra[0].name : "",
                         options: extra.map(r => ({label: `${r.idx}: ${r.item_code}`, value: r.name})), reqd: 1}], v => {
                         const r = frm.doc.items.find(x => x.name === v.row);
                         if (!r || frm.doc.items.find(x => x.invoice_row === r.invoice_row) === r) return;
