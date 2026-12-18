@@ -27,7 +27,7 @@ require("../../../public/js/kitchen_repack.js");
     assert.equal(first.replace_qty,0);
     // V15: exercise actual request button callbacks with a simulated Frappe form.
     const buttons = {};
-    let callback, message, serial = 0;
+    let allocation, callback, message, serial = 0;
     const split = {
         doc:{docstatus:0,items:[{name:"original",doctype:"Line",idx:1,invoice_row:"INV-1",item_code:"CUP",qty:50,replace_item:1,replace_qty:50,replacement_qty:50}]},
         fields_dict:{items:{grid:{}}},
@@ -35,12 +35,18 @@ require("../../../public/js/kitchen_repack.js");
         add_child(k,v){this.doc[k].push({...v,name:"split-"+(++serial),doctype:"Line",idx:this.doc[k].length+1})},
         dirty(){}, refresh_field(){}
     };
-    frappe.prompt = (fields, fn)=>{callback=fn};
+    frappe.prompt = (fields, fn)=>{allocation=fields[0];callback=fn};
     frappe.msgprint = text=>{message=text};
     frappe.model = {clear_doc:(dt,name)=>{split.doc.items=split.doc.items.filter(r=>r.name!==name)}};
     handlers["Replacement Request"].refresh(split);
     const allocate = (row,qty)=>{buttons["Split Replacement"]();callback({row,qty})};
-    allocate("original",25);
+    buttons["Split Replacement"]();
+    assert.equal(allocation.default,"original");
+    callback({row:allocation.default,qty:25});
+    buttons["Remove Split"]();
+    assert.equal(allocation.default,"split-1");
+    buttons["Split Replacement"]();
+    assert.equal(allocation.default,"");
     assert.deepEqual(split.doc.items.map(r=>r.replace_qty),[25,25]);
     assert.deepEqual(split.doc.items.map(r=>r.qty),[50,50]);
     assert.deepEqual(split.doc.items.map(r=>r.replacement_qty),[0,0]);
@@ -59,7 +65,9 @@ require("../../../public/js/kitchen_repack.js");
     root.replace_item=1;
     handlers["Replacement Request Line"].replace_item(split,"Line","original");
     assert.equal(root.replace_qty,15);
-    buttons["Remove Split"](); callback({row:"original"});
+    buttons["Remove Split"]();
+    assert.equal(allocation.default,"");
+    callback({row:"original"});
     assert.equal(split.doc.items.length,3);
     buttons["Remove Split"](); callback({row:"split-2"});
     assert.deepEqual(split.doc.items.map(r=>r.replace_qty),[15,25]);

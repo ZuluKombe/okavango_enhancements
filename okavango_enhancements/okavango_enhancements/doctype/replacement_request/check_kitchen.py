@@ -137,7 +137,7 @@ class Kitchen(unittest.TestCase):
         self.assertEqual(sum(r.qty for r in self.d.items if r.t_warehouse and
                              r.item_code == self.rows[0].item_code), 50)
 
-    def consolidated_case(self, quantities):
+    def consolidated_case(self, quantities, substitutes=None):
         self.inv.items[0].qty = self.inv.items[0].stock_qty = 50
         self.rows[1].replace_item = 0
         self.rows[1].replace_qty = self.rows[1].replacement_qty = 0
@@ -145,7 +145,8 @@ class Kitchen(unittest.TestCase):
         self.rows[0].replace_qty = self.rows[0].replacement_qty = quantities[0]
         for i, qty in enumerate(quantities[1:]):
             self.rows.append(Row(invoice_row="0", replace_item=1, replace_qty=qty,
-                                 replacement_item="SUB-" + str(i), replacement_qty=qty))
+                                 replacement_item=substitutes[i] if substitutes else "SUB-" + str(i),
+                                 replacement_qty=qty))
         rr.validate_lines(self.rows, self.inv)
         rr.check_previous(self.req)
         rr.create_repack(self.req)
@@ -154,6 +155,33 @@ class Kitchen(unittest.TestCase):
             row.is_scrap_item = 0
         self.price(tuple(range(3, 3 + len(quantities))))
         return self.d
+
+    def cupcake_case(self, quantities):
+        self.inv.items[0].item_code = "FG-PAS-255"
+        self.inv.items[2].item_code = "FG-PAS-260"
+        self.rows[0].replacement_item = "FG-PAS-262"
+        return self.consolidated_case(quantities, ("FG-PAS-265", "FG-PAS-270"))
+
+    def test_cupcakes_partial(self):
+        d = self.cupcake_case((15, 15))
+        self.assertEqual([(r.item_code, r.transfer_qty) for r in d.items],
+                         [("FG-PAS-255", 30), ("FG-PAS-262", 15), ("FG-PAS-265", 15)])
+        self.assertEqual(self.inv.items[0].qty - d.items[0].transfer_qty, 20)
+        self.assertEqual(d.value_difference, 0)
+        rr.guard_repack(d, "before_submit")
+
+    def test_cupcakes_three_way(self):
+        d = self.cupcake_case((20, 15, 15))
+        self.assertEqual([(r.item_code, r.transfer_qty) for r in d.items],
+                         [("FG-PAS-255", 50), ("FG-PAS-262", 20),
+                          ("FG-PAS-265", 15), ("FG-PAS-270", 15)])
+        self.assertEqual(d.value_difference, 0)
+        rr.guard_repack(d, "before_submit")
+
+    def test_cupcakes_excess(self):
+        with self.assertRaisesRegex(ValueError, "Combined replacement quantity exceeds"):
+            self.cupcake_case((30, 30))
+        self.d.insert.assert_not_called()
 
     def test_consolidated_two_substitutes(self):
         d = self.consolidated_case((25, 25))
