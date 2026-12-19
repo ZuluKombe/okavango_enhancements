@@ -1,7 +1,7 @@
 
 /*
  * OKAVANGO ENHANCEMENTS
- * Native Rename Tool V2.2
+ * Native Rename Tool V2.3
  *
  * Customer Duplicate Detection
  * Status Filtering
@@ -77,7 +77,7 @@ frappe.ui.form.on("Rename Tool", {
         `).join("");
 
         const dialog = new frappe.ui.Dialog({
-            title: __("Customer Duplicate Scan V2.2"),
+            title: __("Customer Duplicate Scan V2.3"),
             size: "extra-large",
             fields: [
                 {
@@ -119,7 +119,12 @@ frappe.ui.form.on("Rename Tool", {
                     data-index="${index}">
 
                     <td>
+                        <input type="checkbox" class="review-select"
+                            aria-label="Select for review" data-index="${index}">
+                    </td>
+                    <td>
                         <input type="checkbox"
+                            aria-label="Select for merge"
                             class="duplicate-select"
                             data-index="${index}"
                             ${candidate ? "" : "disabled"}>
@@ -255,6 +260,15 @@ frappe.ui.form.on("Rename Tool", {
 
             <div style="margin-bottom:15px">
 
+                <button type="button" class="btn btn-default btn-sm select-all-filtered">
+                    Select All Filtered
+                </button>
+                <button type="button" class="btn btn-default btn-sm export-selected-review">
+                    Export Selected for Review
+                </button>
+                <button type="button" class="btn btn-default btn-sm export-all-filtered">
+                    Export All Filtered
+                </button>
                 <button type="button"
                     class="btn btn-primary btn-sm select-all-candidates">
                     Select All Candidates
@@ -280,7 +294,9 @@ frappe.ui.form.on("Rename Tool", {
 
                 &nbsp; | &nbsp;
 
-                Selected Groups:
+                Review Selected: <strong class="review-count">0</strong>
+                &nbsp; | &nbsp;
+                Merge Selected:
                 <strong class="selected-groups">0</strong>
 
                 &nbsp; | &nbsp;
@@ -298,7 +314,7 @@ frappe.ui.form.on("Rename Tool", {
             <div class="review-notice text-warning"
                 style="display:none;margin-bottom:10px">
 
-                Review Required groups cannot be selected.
+                Review Required groups can be exported for review, but cannot be selected for merging.
                 Resolve their conflicts before generating merge CSVs.
 
             </div>
@@ -309,7 +325,7 @@ frappe.ui.form.on("Rename Tool", {
 
                     <thead>
                         <tr>
-                            <th style="width:50px">Select</th>
+                            <th>Review</th><th>Merge</th>
                             <th>Phone</th>
                             <th>Customers</th>
                             <th>Keep Customer</th>
@@ -324,7 +340,7 @@ frappe.ui.form.on("Rename Tool", {
                         <tr class="no-matching-groups"
                             style="display:none">
 
-                            <td colspan="6"
+                            <td colspan="7"
                                 class="text-center text-muted">
 
                                 No duplicate groups match
@@ -385,7 +401,19 @@ frappe.ui.form.on("Rename Tool", {
                 );
         }
 
+        function get_review_selected() {
+            return wrapper.find(".review-select:checked").toArray()
+                .map(el => Number(el.dataset.index))
+                .filter(index => visible_indexes.has(index))
+                .map(index => groups[index]);
+        }
+
         function update_counts() {
+            const review = get_review_selected();
+            wrapper.find(".review-count").text(review.length);
+            wrapper.find(".export-selected-review").prop("disabled", !review.length);
+            wrapper.find(".select-all-filtered, .export-all-filtered")
+                .prop("disabled", !visible_indexes.size);
             const selected = get_selected();
 
             const operations = selected.reduce(
@@ -486,7 +514,7 @@ frappe.ui.form.on("Rename Tool", {
                         eligible_visible++;
                     }
                 } else {
-                    row.find(".duplicate-select")
+                    row.find(".duplicate-select, .review-select")
                         .prop("checked", false);
                 }
             });
@@ -544,9 +572,58 @@ frappe.ui.form.on("Rename Tool", {
 
         wrapper.on(
             "change",
-            ".duplicate-select",
+            ".duplicate-select, .review-select",
             update_counts
         );
+
+        // Review exports are deliberately separate from merge selections.
+        function review_csv_cell(value) {
+            let text = String(value ?? "");
+            // Prevent spreadsheet formula interpretation.
+            if (/^[\s\u0000-\u001f\u007f\u200b-\u200f\ufeff]*[=+@-]/.test(text) || /^[\t\r\n]/.test(text)) {
+                text = "'" + text;
+            }
+            return '"' + text.replace(/"/g, '""') + '"';
+        }
+
+        function export_review(selected) {
+            if (!selected.length) return;
+            const rows = [["Review only - not a merge file", "Group ID", "Phone",
+                "Customer ID", "Customer Name", "Customer Type", "Tax ID Present",
+                "Disabled", "Last Modified", "Suggested Role", "Suggested Destination",
+                "Status", "Conflict Reasons"]];
+            selected.forEach(group => {
+                group.customers.forEach(c => rows.push([
+                    "REVIEW ONLY", "GROUP-" + (groups.indexOf(group) + 1),
+                    group.phone, c.id, c.customer_name, c.customer_type,
+                    c.has_tax_id ? "Yes" : "No", c.disabled ? "Yes" : "No",
+                    c.modified || "", group.status !== "Candidate" ? "Review" :
+                        (c.id === group.destination ? "Suggested keep" : "Suggested source"),
+                    group.destination, group.status, group.reasons.join("; ")
+                ]));
+            });
+            const csv = rows.map(row => row.map(review_csv_cell).join(",")).join("\r\n");
+            const blob = new Blob(["\ufeff", csv], {type: "text/csv;charset=utf-8"});
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement("a");
+            link.href = url;
+            link.download = "customer_duplicate_REVIEW_ONLY_" + new Date().toISOString().slice(0,10) + ".csv";
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+        }
+
+        wrapper.on("click", ".select-all-filtered", () => {
+            wrapper.find(".review-select").each(function () {
+                $(this).prop("checked", visible_indexes.has(Number(this.dataset.index)));
+            });
+            update_counts();
+        });
+        wrapper.on("click", ".export-selected-review", () => export_review(get_review_selected()));
+        wrapper.on("click", ".export-all-filtered", () => export_review(
+            Array.from(visible_indexes, index => groups[index])
+        ));
 
         /*
          * Select all filtered candidates
@@ -582,7 +659,7 @@ frappe.ui.form.on("Rename Tool", {
             "click",
             ".clear-selection",
             () => {
-                wrapper.find(".duplicate-select")
+                wrapper.find(".duplicate-select, .review-select")
                     .prop("checked", false);
 
                 update_counts();
@@ -606,7 +683,7 @@ frappe.ui.form.on("Rename Tool", {
                 wrapper.find(".duplicate-reason")
                     .val("");
 
-                wrapper.find(".duplicate-select")
+                wrapper.find(".duplicate-select, .review-select")
                     .prop("checked", false);
 
                 apply_filters();
