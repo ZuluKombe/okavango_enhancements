@@ -1,7 +1,6 @@
-
 /*
  * OKAVANGO ENHANCEMENTS
- * Native Rename Tool V2.3
+ * Native Rename Tool V2.4.1
  *
  * Customer Duplicate Detection
  * Status Filtering
@@ -59,6 +58,12 @@ frappe.ui.form.on("Rename Tool", {
             frappe.utils.escape_html(String(value ?? ""));
 
         const groups = data.groups || [];
+        if (data.version !== "2.4.1") {
+            frappe.msgprint(__("Backend version mismatch. Refresh after deployment."));
+            return;
+        }
+        const similarity = data.similarity_summary || {};
+        const review_similarity = data.review_similarity_summary || {};
 
         const candidate_groups = groups.filter(
             group => group.status === "Candidate"
@@ -77,7 +82,7 @@ frappe.ui.form.on("Rename Tool", {
         `).join("");
 
         const dialog = new frappe.ui.Dialog({
-            title: __("Customer Duplicate Scan V2.3"),
+            title: __("Customer Duplicate Scan V2.4.1"),
             size: "extra-large",
             fields: [
                 {
@@ -131,6 +136,8 @@ frappe.ui.form.on("Rename Tool", {
                     </td>
 
                     <td>${escape(group.phone)}</td>
+                    <td>${escape(group.similarity_score)}%<br>${escape(group.similarity_level)}</td>
+                    <td><button type="button" class="btn btn-default btn-xs inspect-group" data-index="${index}">View Details</button></td>
 
                     <td>${customers}</td>
 
@@ -209,7 +216,7 @@ frappe.ui.form.on("Rename Tool", {
 
             <p class="text-muted">
                 Review customer identities before selecting groups.
-                Matching phone numbers alone do not prove identity.
+                Matching phone numbers and name similarity do not prove identity.
                 No customers will be merged by this preview.
             </p>
 
@@ -258,6 +265,21 @@ frappe.ui.form.on("Rename Tool", {
 
             </div>
 
+            <div class="row" style="margin-bottom:15px">
+                <div class="col-sm-4">
+                    <label>Name Similarity</label>
+                    <select class="form-control duplicate-similarity">
+                        <option value="">All Similarities</option>
+                        <option value="High">High (85%+)</option>
+                        <option value="Moderate">Moderate (60% to below 85%)</option>
+                        <option value="Low">Low (below 60%)</option>
+                    </select>
+                </div>
+                <div class="col-sm-8 text-muted">
+                    All groups: High ${escape(similarity.High || 0)} | Moderate ${escape(similarity.Moderate || 0)} | Low ${escape(similarity.Low || 0)}<br>
+                    Review required: High ${escape(review_similarity.High || 0)} | Moderate ${escape(review_similarity.Moderate || 0)} | Low ${escape(review_similarity.Low || 0)}
+                </div>
+            </div>
             <div style="margin-bottom:15px">
 
                 <button type="button" class="btn btn-default btn-sm select-all-filtered">
@@ -326,7 +348,7 @@ frappe.ui.form.on("Rename Tool", {
                     <thead>
                         <tr>
                             <th>Review</th><th>Merge</th>
-                            <th>Phone</th>
+                            <th>Phone</th><th>Similarity</th><th>Details</th>
                             <th>Customers</th>
                             <th>Keep Customer</th>
                             <th>Merges</th>
@@ -340,7 +362,7 @@ frappe.ui.form.on("Rename Tool", {
                         <tr class="no-matching-groups"
                             style="display:none">
 
-                            <td colspan="7"
+                            <td colspan="9"
                                 class="text-center text-muted">
 
                                 No duplicate groups match
@@ -500,7 +522,9 @@ frappe.ui.form.on("Rename Tool", {
                     !reason ||
                     group.reasons.includes(reason);
 
+                const level = wrapper.find(".duplicate-similarity").val();
                 const matches =
+                    (!level || group.similarity_level === level) &&
                     matches_status &&
                     matches_search &&
                     matches_reason;
@@ -576,6 +600,38 @@ frappe.ui.form.on("Rename Tool", {
             update_counts
         );
 
+        wrapper.on("change", ".duplicate-similarity", apply_filters);
+        wrapper.on("click", ".inspect-group", async function () {
+            const group = groups[Number(this.dataset.index)];
+            if (!group) return;
+            const response = await frappe.call({
+                method: "okavango_enhancements.customer_duplicate_scan.inspect_group",
+                type: "POST", args: {phone: group.phone}, freeze: true,
+                freeze_message: __("Inspecting customer transactions...")
+            });
+            const detail = response.message;
+            if (!detail) return;
+            const inspection = new frappe.ui.Dialog({
+                title: __("Customer Transaction Inspection"), size: "extra-large",
+                fields: [{fieldtype: "HTML", fieldname: "details"}]
+            });
+            const fields = [
+                ["Customer ID", "id"], ["Customer Name", "customer_name"],
+                ["Customer Type", "customer_type"], ["Customer Group", "customer_group"],
+                ["Territory", "territory"], ["Created", "creation"], ["Modified", "modified"],
+                ["Tax ID present", "has_tax_id"], ["Disabled", "disabled"],
+                ["Sales Invoices", "sales_invoices"], ["Sales Orders", "sales_orders"],
+                ["Payment Entries", "payment_entries"], ["Delivery Notes", "delivery_notes"],
+                ["Suggested destination", "suggested_destination"]
+            ];
+            const rows = fields.map(([label, key]) => `<tr><th>${escape(label)}</th>${detail.customers.map(c => `<td>${escape(["has_tax_id", "disabled", "suggested_destination"].includes(key) ? (c[key] ? "Yes" : "No") : c[key])}</td>`).join("")}</tr>`).join("");
+            inspection.fields_dict.details.$wrapper.html(`
+                <p>${escape(detail.phone)} | ${escape(detail.status)} | ${escape(detail.similarity_score)}% (${escape(detail.similarity_level)})</p>
+                <p>${escape(detail.reasons.join("; "))}</p>
+                <p class="text-muted">Fresh read-only inspection. Counts are submitted documents across companies, not unique sales. Rescan before approval if records changed.</p>
+                <div style="overflow:auto"><table class="table table-bordered">${rows}</table></div>`);
+            inspection.show();
+        });
         // Review exports are deliberately separate from merge selections.
         function review_csv_cell(value) {
             let text = String(value ?? "");
@@ -591,7 +647,7 @@ frappe.ui.form.on("Rename Tool", {
             const rows = [["Review only - not a merge file", "Group ID", "Phone",
                 "Customer ID", "Customer Name", "Customer Type", "Tax ID Present",
                 "Disabled", "Last Modified", "Suggested Role", "Suggested Destination",
-                "Status", "Conflict Reasons"]];
+                "Status", "Conflict Reasons", "Similarity Score", "Similarity Level"]];
             selected.forEach(group => {
                 group.customers.forEach(c => rows.push([
                     "REVIEW ONLY", "GROUP-" + (groups.indexOf(group) + 1),
@@ -599,7 +655,7 @@ frappe.ui.form.on("Rename Tool", {
                     c.has_tax_id ? "Yes" : "No", c.disabled ? "Yes" : "No",
                     c.modified || "", group.status !== "Candidate" ? "Review" :
                         (c.id === group.destination ? "Suggested keep" : "Suggested source"),
-                    group.destination, group.status, group.reasons.join("; ")
+                    group.destination, group.status, group.reasons.join("; "), group.similarity_score, group.similarity_level
                 ]));
             });
             const csv = rows.map(row => row.map(review_csv_cell).join(",")).join("\r\n");
@@ -679,6 +735,7 @@ frappe.ui.form.on("Rename Tool", {
 
                 wrapper.find(".duplicate-search")
                     .val("");
+                wrapper.find(".duplicate-similarity").val("");
 
                 wrapper.find(".duplicate-reason")
                     .val("");
