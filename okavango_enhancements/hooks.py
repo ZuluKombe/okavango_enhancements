@@ -601,3 +601,37 @@ doctype_js["Rename Tool"] = (
     if isinstance(_rename_js, str)
     else list(_rename_js)
 ) + ["rename_tool_v2.js"]
+
+
+# Internal Material Request (staging feature, posting disabled by default).
+# Preserve all existing Material Request, OPR, finance and replacement hooks.
+_imr = "okavango_enhancements.imr"
+for _event in ("before_insert", "validate", "before_submit", "before_cancel",
+               "before_update_after_submit", "before_change", "on_trash"):
+    _register_material_request_hook(
+        "Stock Entry", _event, _imr + ".stock_entry_hooks.protect_generated_stock_entry"
+    )
+_register_material_request_hook(
+    "Internal Material Request", "before_change", _imr + ".stock_entry_hooks.protect_direct_request_update"
+)
+for _event in ("before_insert", "validate"):
+    _register_material_request_hook("DocShare", _event, _imr + ".permissions.protect_share")
+
+permission_query_conditions["Internal Material Request"] = _imr + ".permissions.query_conditions"
+has_permission["Internal Material Request"] = _imr + ".permissions.has_permission"
+# Compose the existing replacement permission restrictions, rather than losing them.
+permission_query_conditions["Stock Entry"] = _imr + ".permissions.stock_query"
+has_permission["Stock Entry"] = _imr + ".permissions.stock_permission"
+
+def _imr_extend_hook(value, handler):
+    values = [value] if isinstance(value, str) else list(value or [])
+    if handler not in values:
+        values.append(handler)
+    return values
+
+before_install = _imr_extend_hook(globals().get("before_install"), _imr + ".install.seed_roles")
+before_migrate = _imr_extend_hook(globals().get("before_migrate"), _imr + ".install.seed_roles")
+after_sync = _imr_extend_hook(globals().get("after_sync"), _imr + ".install.seed_imr")
+after_migrate = _imr_extend_hook(globals().get("after_migrate"), _imr + ".install.seed_imr")
+scheduler_events = globals().get("scheduler_events", {})
+scheduler_events.setdefault("cron", {}).setdefault("*/15 * * * *", []).append(_imr + ".notifications.reminders")

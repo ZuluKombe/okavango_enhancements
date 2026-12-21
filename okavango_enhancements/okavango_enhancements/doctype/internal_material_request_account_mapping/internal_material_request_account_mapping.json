@@ -1,0 +1,79 @@
+{
+  "doctype": "DocType",
+  "name": "Internal Material Request Account Mapping",
+  "module": "Okavango Enhancements",
+  "engine": "InnoDB",
+  "field_order": [
+    "company",
+    "request_purpose",
+    "department",
+    "expense_account",
+    "cost_center",
+    "enabled"
+  ],
+  "fields": [
+    {
+      "fieldname": "company",
+      "label": "Company",
+      "fieldtype": "Link",
+      "options": "Company",
+      "reqd": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "request_purpose",
+      "label": "Request Purpose",
+      "fieldtype": "Select",
+      "options": "\nVisitors & Meetings\nStaff Meetings\nGifts\nDonations\nProduct Sampling\nStaff Welfare\nOther Internal Consumption",
+      "reqd": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "department",
+      "label": "Department",
+      "fieldtype": "Link",
+      "options": "Department",
+      "reqd": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "expense_account",
+      "label": "Expense Account",
+      "fieldtype": "Link",
+      "options": "Account",
+      "reqd": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "cost_center",
+      "label": "Cost Centre",
+      "fieldtype": "Link",
+      "options": "Cost Center",
+      "reqd": 1
+    },
+    {
+      "fieldname": "enabled",
+      "label": "Enabled",
+      "fieldtype": "Check",
+      "default": "1"
+    }
+  ],
+  "permissions": [
+    {
+      "role": "IMR Configuration Manager",
+      "read": 1,
+      "write": 1,
+      "create": 1,
+      "report": 1
+    },
+    {
+      "role": "IMR Finance Reviewer",
+      "read": 1,
+      "report": 1
+    }
+  ],
+  "autoname": "method:autoname",
+  "naming_rule": "By script",
+  "track_changes": 1,
+  "allow_rename": 0
+}

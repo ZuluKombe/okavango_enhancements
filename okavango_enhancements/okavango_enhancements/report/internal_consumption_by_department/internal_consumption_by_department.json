@@ -1,0 +1,18 @@
+{
+  "doctype": "Report",
+  "name": "Internal Consumption by Department",
+  "report_name": "Internal Consumption by Department",
+  "ref_doctype": "Internal Material Request",
+  "module": "Okavango Enhancements",
+  "is_standard": "Yes",
+  "report_type": "Script Report",
+  "roles": [
+    {
+      "role": "IMR Finance Reviewer"
+    },
+    {
+      "role": "IMR Canceller"
+    }
+  ],
+  "disabled": 0
+}

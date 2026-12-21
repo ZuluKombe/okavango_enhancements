@@ -1,0 +1,27 @@
+import hashlib
+
+import frappe
+from frappe.model.document import Document
+from okavango_enhancements.imr import service as s
+
+
+class InternalMaterialRequestAccountMapping(Document):
+    def autoname(self):
+        key = "\x1f".join((self.company or "", self.request_purpose or "", self.department or ""))
+        self.name = "IMR-MAP-" + hashlib.sha256(key.encode()).hexdigest()
+
+    def validate(self):
+        s.require_role(s.CONFIG, employee=False)
+        if self.company != s.COMPANY or self.request_purpose not in s.PURPOSES:
+            frappe.throw("Invalid IMR mapping company or purpose.")
+        if frappe.db.get_value("Department", self.department, "company") not in (s.COMPANY, None, ""):
+            frappe.throw("The department belongs to another company.")
+        old = self.get_doc_before_save()
+        if old:
+            for field in ("company", "request_purpose", "department"):
+                if self.get(field) != old.get(field):
+                    frappe.throw("Mapping identity cannot be changed; disable it and create the correct mapping.")
+        s.validate_account(self.expense_account, self.cost_center)
+
+    def on_trash(self):
+        frappe.throw("Disable account mappings rather than deleting them.")

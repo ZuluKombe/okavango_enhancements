@@ -1,0 +1,15 @@
+{
+  "doctype": "Report",
+  "name": "Stores Issue Register",
+  "report_name": "Stores Issue Register",
+  "ref_doctype": "Internal Material Request",
+  "module": "Okavango Enhancements",
+  "is_standard": "Yes",
+  "report_type": "Script Report",
+  "roles": [
+    {
+      "role": "IMR Stores Officer"
+    }
+  ],
+  "disabled": 0
+}

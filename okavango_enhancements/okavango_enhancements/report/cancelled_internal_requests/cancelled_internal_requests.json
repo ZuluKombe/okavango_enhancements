@@ -1,0 +1,18 @@
+{
+  "doctype": "Report",
+  "name": "Cancelled Internal Requests",
+  "report_name": "Cancelled Internal Requests",
+  "ref_doctype": "Internal Material Request",
+  "module": "Okavango Enhancements",
+  "is_standard": "Yes",
+  "report_type": "Script Report",
+  "roles": [
+    {
+      "role": "IMR Finance Reviewer"
+    },
+    {
+      "role": "IMR Canceller"
+    }
+  ],
+  "disabled": 0
+}

@@ -1,0 +1,74 @@
+{
+  "doctype": "DocType",
+  "name": "Internal Material Request Settings",
+  "module": "Okavango Enhancements",
+  "engine": "InnoDB",
+  "field_order": [
+    "enabled",
+    "prohibited_accounts",
+    "approval_reminder_hours",
+    "issue_reminder_minutes",
+    "notifications_enabled",
+    "operations_escalation_user",
+    "coo_escalation_user"
+  ],
+  "fields": [
+    {
+      "fieldname": "enabled",
+      "label": "Enable Internal Material Request Posting",
+      "fieldtype": "Check",
+      "default": "0"
+    },
+    {
+      "fieldname": "prohibited_accounts",
+      "label": "Prohibited Accounts",
+      "fieldtype": "Table",
+      "options": "IMR Prohibited Account"
+    },
+    {
+      "fieldname": "approval_reminder_hours",
+      "label": "Approval Reminder Hours",
+      "fieldtype": "Int",
+      "default": "2",
+      "reqd": 1
+    },
+    {
+      "fieldname": "issue_reminder_minutes",
+      "label": "Issue Reminder Minutes",
+      "fieldtype": "Int",
+      "default": "60",
+      "reqd": 1
+    },
+    {
+      "fieldname": "notifications_enabled",
+      "label": "Enable IMR Email Notifications and Reminders",
+      "fieldtype": "Check",
+      "default": "0"
+    },
+    {
+      "fieldname": "operations_escalation_user",
+      "label": "Operations Escalation User",
+      "fieldtype": "Link",
+      "options": "User"
+    },
+    {
+      "fieldname": "coo_escalation_user",
+      "label": "COO Escalation User",
+      "fieldtype": "Link",
+      "options": "User"
+    }
+  ],
+  "permissions": [
+    {
+      "role": "IMR Configuration Manager",
+      "read": 1,
+      "write": 1
+    },
+    {
+      "role": "IMR Finance Reviewer",
+      "read": 1
+    }
+  ],
+  "issingle": 1,
+  "track_changes": 1
+}
