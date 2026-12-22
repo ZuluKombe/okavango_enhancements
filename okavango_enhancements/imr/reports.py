@@ -144,8 +144,18 @@ def reconcile(rows, filters):
                     valuation=-sum(flt(d.stock_value_difference) for d in sle)
                     if not gl or abs(expense-valuation)>0.02 or abs(sum(flt(d.debit)-flt(d.credit) for d in gl))>0.02:
                         add(r.name,e.name,"General Ledger expense or balance differs from current stock valuation.")
-            elif e.docstatus==2 and sle and any(abs(x)>s.TOLERANCE for x in ledger_qty.values()):
-                add(r.name,e.name,"Cancelled Stock Entry still has active net stock movement.")
+            elif e.docstatus==2:
+                if sle and any(abs(x)>s.TOLERANCE for x in ledger_qty.values()):
+                    add(r.name,e.name,"Cancelled Stock Entry still has active net stock movement.")
+                # A balanced GL can still contain an unreversed expense. Check net
+                # movement per account and cost centre, not merely total debit/credit.
+                gl=frappe.get_all("GL Entry",filters={"voucher_type":"Stock Entry","voucher_no":e.name,"is_cancelled":0},
+                    fields=["account","cost_center","debit","credit"],limit_page_length=0)
+                net=defaultdict(float)
+                for d in gl:
+                    net[(d.account,d.cost_center)]+=flt(d.debit)-flt(d.credit)
+                if any(abs(value)>0.02 for value in net.values()):
+                    add(r.name,e.name,"Cancelled Stock Entry still has active net accounting movement.")
         if overdue(r):
             add(r.name,r.stock_entry,"Approved request awaiting physical issue over two hours.")
     # Include orphan references regardless of the date filter: a control exception
