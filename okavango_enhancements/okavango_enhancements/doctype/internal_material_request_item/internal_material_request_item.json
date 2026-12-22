@@ -1,0 +1,81 @@
+{
+  "doctype": "DocType",
+  "name": "Internal Material Request Item",
+  "module": "Okavango Enhancements",
+  "engine": "InnoDB",
+  "field_order": [
+    "item_code",
+    "item_name",
+    "qty",
+    "uom",
+    "stock_uom",
+    "conversion_factor",
+    "stock_qty",
+    "item_remarks"
+  ],
+  "fields": [
+    {
+      "fieldname": "item_code",
+      "label": "Item Code",
+      "fieldtype": "Link",
+      "options": "Item",
+      "reqd": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "item_name",
+      "label": "Item Name",
+      "fieldtype": "Data",
+      "read_only": 1,
+      "no_copy": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "qty",
+      "label": "Quantity",
+      "fieldtype": "Float",
+      "reqd": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "uom",
+      "label": "UOM",
+      "fieldtype": "Link",
+      "options": "UOM",
+      "reqd": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "stock_uom",
+      "label": "Stock UOM",
+      "fieldtype": "Link",
+      "options": "UOM",
+      "read_only": 1,
+      "no_copy": 1
+    },
+    {
+      "fieldname": "conversion_factor",
+      "label": "Conversion Factor",
+      "fieldtype": "Float",
+      "read_only": 1,
+      "no_copy": 1,
+      "precision": "9"
+    },
+    {
+      "fieldname": "stock_qty",
+      "label": "Stock Quantity",
+      "fieldtype": "Float",
+      "read_only": 1,
+      "no_copy": 1,
+      "precision": "9"
+    },
+    {
+      "fieldname": "item_remarks",
+      "label": "Item Remarks",
+      "fieldtype": "Small Text"
+    }
+  ],
+  "permissions": [],
+  "istable": 1,
+  "editable_grid": 1
+}

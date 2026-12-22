@@ -1,0 +1,510 @@
+{
+ "doctype": "DocType",
+ "name": "Okavango Item Replacement",
+ "module": "Okavango Enhancements",
+ "custom": 0,
+ "engine": "InnoDB",
+ "owner": "Administrator",
+ "modified": "2026-12-08 14:41:01.501810",
+ "field_order": [
+  "invoice_section",
+  "sales_invoice",
+  "company",
+  "customer",
+  "invoice_update_stock",
+  "confirmation_section",
+  "requested_by",
+  "customer_confirmed",
+  "confirmed_by",
+  "confirmed_on",
+  "confirmation_reference",
+  "replacement_reason",
+  "status_section",
+  "replacement_status",
+  "items",
+  "completion_section",
+  "completed_by",
+  "completed_on",
+  "completion_remarks",
+  "posting_section",
+  "stock_entry",
+  "stock_accountability_section",
+  "stock_correction_route",
+  "original_stock_restoration",
+  "original_stock_restored_qty",
+  "original_stock_restored_uom",
+  "stock_accountability_column",
+  "stock_accounting_currency",
+  "original_stock_restored_value",
+  "replacement_stock_issued_value",
+  "net_stock_expense_change",
+  "stock_posting_evidence",
+  "delivery_note",
+  "credit_note",
+  "replacement_invoice",
+  "verification_summary_section",
+  "physical_verification_complete",
+  "physically_verified_by",
+  "physically_verified_on",
+  "finance_section",
+  "financial_status",
+  "finance_remarks",
+  "reconciliation_journal",
+  "fulfilment_section",
+  "fulfilment_status",
+  "fulfilment_released_by",
+  "fulfilment_released_on",
+  "fulfilment_release_evidence",
+  "fulfilment_column",
+  "fulfilment_handover_by",
+  "fulfilment_handover_on",
+  "fulfilment_handover_reference",
+  "fulfilment_manifest",
+  "withdrawn_by",
+  "withdrawn_on",
+  "withdrawal_reason",
+  "withdrawal_no_handover_confirmed"
+ ],
+ "fields": [
+  {
+   "fieldname": "invoice_section",
+   "label": "Invoice Information",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "sales_invoice",
+   "label": "Sales Invoice",
+   "fieldtype": "Link",
+   "options": "Sales Invoice",
+   "reqd": 1,
+   "read_only": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "company",
+   "label": "Company",
+   "fieldtype": "Link",
+   "options": "Company",
+   "reqd": 1,
+   "read_only": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "customer",
+   "label": "Customer",
+   "fieldtype": "Link",
+   "options": "Customer",
+   "read_only": 1
+  },
+  {
+   "fieldname": "invoice_update_stock",
+   "label": "Original Invoice Updated Stock",
+   "fieldtype": "Check",
+   "read_only": 1
+  },
+  {
+   "fieldname": "confirmation_section",
+   "label": "Customer Care Confirmation",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "requested_by",
+   "label": "Requested By",
+   "fieldtype": "Link",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "customer_confirmed",
+   "label": "Customer Accepted Replacement",
+   "fieldtype": "Check",
+   "read_only": 1
+  },
+  {
+   "fieldname": "confirmed_by",
+   "label": "Confirmed By",
+   "fieldtype": "Link",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "confirmed_on",
+   "label": "Confirmed On",
+   "fieldtype": "Datetime",
+   "read_only": 1
+  },
+  {
+   "fieldname": "confirmation_reference",
+   "label": "Customer Confirmation Evidence",
+   "fieldtype": "Small Text",
+   "read_only": 1
+  },
+  {
+   "fieldname": "replacement_reason",
+   "label": "Replacement Reason",
+   "fieldtype": "Small Text",
+   "reqd": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "status_section",
+   "label": "Replacement Status",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "replacement_status",
+   "label": "Replacement Status",
+   "fieldtype": "Select",
+   "options": "Pending Stores\nPending Approval\nReturned for Correction\nCompleted\nRejected\nCancelled",
+   "default": "Pending Stores",
+   "read_only": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "items",
+   "label": "Replacement Items",
+   "fieldtype": "Table",
+   "options": "Okavango Item Replacement Detail",
+   "reqd": 1
+  },
+  {
+   "fieldname": "completion_section",
+   "label": "Stores Completion",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "completed_by",
+   "label": "Completed By",
+   "fieldtype": "Link",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "completed_on",
+   "label": "Completed On",
+   "fieldtype": "Datetime",
+   "read_only": 1
+  },
+  {
+   "fieldname": "completion_remarks",
+   "label": "Completion Remarks",
+   "fieldtype": "Small Text"
+  },
+  {
+   "fieldname": "posting_section",
+   "label": "Stock and Accounting References",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "stock_entry",
+   "label": "Stock Entry Reference",
+   "fieldtype": "Link",
+   "options": "Stock Entry",
+   "read_only": 1
+  },
+  {
+   "fieldname": "stock_accountability_section",
+   "label": "Stores Stock Accountability",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "stock_correction_route",
+   "label": "Stock Correction Route",
+   "fieldtype": "Select",
+   "read_only": 1,
+   "no_copy": 1,
+   "options": "\nReplacement Issue Only\nRestore Original and Issue Replacement\nManual Stock Review"
+  },
+  {
+   "fieldname": "original_stock_restoration",
+   "label": "Original Stock Restoration",
+   "fieldtype": "Link",
+   "read_only": 1,
+   "no_copy": 1,
+   "options": "Stock Entry",
+   "unique": 1
+  },
+  {
+   "fieldname": "original_stock_restored_qty",
+   "label": "Original Quantity Restored",
+   "fieldtype": "Float",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "original_stock_restored_uom",
+   "label": "Original Stock UOM",
+   "fieldtype": "Link",
+   "read_only": 1,
+   "no_copy": 1,
+   "options": "UOM"
+  },
+  {
+   "fieldname": "stock_accountability_column",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "stock_accounting_currency",
+   "label": "Stock Accounting Currency",
+   "fieldtype": "Link",
+   "read_only": 1,
+   "no_copy": 1,
+   "options": "Currency"
+  },
+  {
+   "fieldname": "original_stock_restored_value",
+   "label": "Original Stock Value Restored",
+   "fieldtype": "Currency",
+   "read_only": 1,
+   "no_copy": 1,
+   "options": "stock_accounting_currency",
+   "precision": "2"
+  },
+  {
+   "fieldname": "replacement_stock_issued_value",
+   "label": "Replacement Stock Value Issued",
+   "fieldtype": "Currency",
+   "read_only": 1,
+   "no_copy": 1,
+   "options": "stock_accounting_currency",
+   "precision": "2"
+  },
+  {
+   "fieldname": "net_stock_expense_change",
+   "label": "Net Stock Expense Change",
+   "fieldtype": "Currency",
+   "read_only": 1,
+   "no_copy": 1,
+   "options": "stock_accounting_currency",
+   "precision": "2"
+  },
+  {
+   "fieldname": "stock_posting_evidence",
+   "label": "Stock Posting Evidence",
+   "fieldtype": "Long Text",
+   "read_only": 1,
+   "no_copy": 1,
+   "hidden": 1
+  },
+  {
+   "fieldname": "delivery_note",
+   "label": "Delivery Note Reference",
+   "fieldtype": "Link",
+   "options": "Delivery Note",
+   "read_only": 1
+  },
+  {
+   "fieldname": "credit_note",
+   "label": "Credit Note Reference",
+   "fieldtype": "Link",
+   "options": "Sales Invoice",
+   "read_only": 1,
+   "hidden": 1
+  },
+  {
+   "fieldname": "replacement_invoice",
+   "label": "Replacement Invoice Reference",
+   "fieldtype": "Link",
+   "options": "Sales Invoice",
+   "read_only": 1,
+   "hidden": 1
+  },
+  {
+   "fieldname": "verification_summary_section",
+   "label": "Physical Verification Summary",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "physical_verification_complete",
+   "label": "Physical Verification Complete",
+   "fieldtype": "Check",
+   "default": "0",
+   "read_only": 1
+  },
+  {
+   "fieldname": "physically_verified_by",
+   "label": "Physically Verified By",
+   "fieldtype": "Link",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "physically_verified_on",
+   "label": "Physically Verified On",
+   "fieldtype": "Datetime",
+   "read_only": 1
+  },
+  {
+   "fieldname": "finance_section",
+   "label": "Financial Follow-up",
+   "fieldtype": "Section Break",
+   "hidden": 1
+  },
+  {
+   "fieldname": "financial_status",
+   "label": "Financial Status",
+   "fieldtype": "Select",
+   "options": "Not Assessed\nPending Finance\nUnder Review\nNo Action Required\nCompleted",
+   "default": "Not Assessed",
+   "read_only": 1,
+   "in_list_view": 1,
+   "hidden": 1
+  },
+  {
+   "fieldname": "finance_remarks",
+   "label": "Finance Remarks",
+   "fieldtype": "Small Text",
+   "read_only": 1,
+   "hidden": 1
+  },
+  {
+   "fieldname": "reconciliation_journal",
+   "label": "Reconciliation Journal Entry",
+   "fieldtype": "Link",
+   "options": "Journal Entry",
+   "read_only": 1,
+   "no_copy": 1,
+   "hidden": 1
+  },
+  {
+   "fieldname": "fulfilment_section",
+   "label": "Dispatch and Fulfilment",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "fulfilment_status",
+   "label": "Fulfilment Status",
+   "fieldtype": "Select",
+   "read_only": 1,
+   "no_copy": 1,
+   "options": "Not Released\nReady for Dispatch\nDispatched\nPicked Up",
+   "default": "Not Released",
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "fulfilment_released_by",
+   "label": "Released By",
+   "fieldtype": "Link",
+   "read_only": 1,
+   "no_copy": 1,
+   "options": "User"
+  },
+  {
+   "fieldname": "fulfilment_released_on",
+   "label": "Released On",
+   "fieldtype": "Datetime",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "fulfilment_release_evidence",
+   "label": "Release Evidence",
+   "fieldtype": "Small Text",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "fulfilment_column",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "fulfilment_handover_by",
+   "label": "Handover By",
+   "fieldtype": "Link",
+   "read_only": 1,
+   "no_copy": 1,
+   "options": "User"
+  },
+  {
+   "fieldname": "fulfilment_handover_on",
+   "label": "Handover On",
+   "fieldtype": "Datetime",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "fulfilment_handover_reference",
+   "label": "Handover Reference",
+   "fieldtype": "Small Text",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "fulfilment_manifest",
+   "label": "Fulfilment Manifest",
+   "fieldtype": "Long Text",
+   "read_only": 1,
+   "no_copy": 1,
+   "hidden": 1
+  },
+  {
+   "fieldname": "withdrawn_by",
+   "label": "Withdrawn By",
+   "fieldtype": "Link",
+   "options": "User",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "withdrawn_on",
+   "label": "Withdrawn On",
+   "fieldtype": "Datetime",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "withdrawal_reason",
+   "label": "Withdrawal Reason",
+   "fieldtype": "Small Text",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "withdrawal_no_handover_confirmed",
+   "label": "No Physical Handover Confirmed",
+   "fieldtype": "Check",
+   "default": "0",
+   "read_only": 1,
+   "no_copy": 1
+  }
+ ],
+ "is_submittable": 1,
+ "autoname": "format:REP-{YYYY}-{#####}",
+ "track_changes": 1,
+ "title_field": "sales_invoice",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "report": 1
+  },
+  {
+   "role": "Customer Care Agent",
+   "read": 1,
+   "if_owner": 1
+  },
+  {
+   "role": "Customer Care Shift Supervisor",
+   "read": 1,
+   "if_owner": 1
+  },
+  {
+   "role": "Stores Officer",
+   "read": 1,
+   "write": 1,
+   "report": 1
+  },
+  {
+   "role": "Stores Inspector",
+   "read": 1,
+   "write": 1,
+   "report": 1
+  }
+ ]
+}

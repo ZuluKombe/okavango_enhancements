@@ -1,0 +1,95 @@
+{
+  "doctype": "DocType",
+  "name": "Okavango Item Replacement Settings",
+  "module": "Okavango Enhancements",
+  "issingle": 1,
+  "custom": 0,
+  "track_changes": 1,
+  "engine": "InnoDB",
+  "owner": "Administrator",
+  "modified": "2026-12-08 08:31:57.818114",
+  "field_order": [
+    "configuration_section",
+    "enable_item_replacement",
+    "company_section",
+    "enable_for_ofl",
+    "enable_for_ocl",
+    "replacement_accounting_section",
+    "ofl_expense_account",
+    "ofl_cost_center",
+    "replacement_accounting_column",
+    "ocl_expense_account",
+    "ocl_cost_center"
+  ],
+  "fields": [
+    {
+      "fieldname": "configuration_section",
+      "fieldtype": "Section Break",
+      "label": "Replacement Configuration"
+    },
+    {
+      "fieldname": "enable_item_replacement",
+      "fieldtype": "Check",
+      "label": "Enable Item Replacement",
+      "default": "0",
+      "description": "Allow authorised Customer Care users to initiate invoice item replacements."
+    },
+    {
+      "fieldname": "company_section",
+      "fieldtype": "Section Break",
+      "label": "Applicable Companies"
+    },
+    {
+      "fieldname": "enable_for_ofl",
+      "fieldtype": "Check",
+      "label": "Enable for Okavango Foods Limited",
+      "default": "1"
+    },
+    {
+      "fieldname": "enable_for_ocl",
+      "fieldtype": "Check",
+      "label": "Enable for Okavango Catering Limited",
+      "default": "1"
+    },
+    {
+      "fieldname": "replacement_accounting_section",
+      "label": "Replacement Accounting Settings",
+      "fieldtype": "Section Break"
+    },
+    {
+      "fieldname": "ofl_expense_account",
+      "label": "OFL Replacement Expense Account",
+      "fieldtype": "Link",
+      "options": "Account"
+    },
+    {
+      "fieldname": "ofl_cost_center",
+      "label": "OFL Replacement Cost Centre",
+      "fieldtype": "Link",
+      "options": "Cost Center"
+    },
+    {
+      "fieldname": "replacement_accounting_column",
+      "fieldtype": "Column Break"
+    },
+    {
+      "fieldname": "ocl_expense_account",
+      "label": "OCL Replacement Expense Account",
+      "fieldtype": "Link",
+      "options": "Account"
+    },
+    {
+      "fieldname": "ocl_cost_center",
+      "label": "OCL Replacement Cost Centre",
+      "fieldtype": "Link",
+      "options": "Cost Center"
+    }
+  ],
+  "permissions": [
+    {
+      "role": "System Manager",
+      "read": 1,
+      "write": 1
+    }
+  ]
+}

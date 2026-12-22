@@ -1,0 +1,118 @@
+{
+  "doctype": "Workspace",
+  "name": "Internal Material Requests",
+  "label": "Internal Material Requests",
+  "title": "Internal Material Requests",
+  "module": "Okavango Enhancements",
+  "public": 1,
+  "icon": "stock",
+  "roles": [
+    {
+      "role": "IMR Requester"
+    },
+    {
+      "role": "IMR Approver"
+    },
+    {
+      "role": "IMR Stores Officer"
+    },
+    {
+      "role": "IMR Finance Reviewer"
+    },
+    {
+      "role": "IMR Canceller"
+    },
+    {
+      "role": "IMR Configuration Manager"
+    }
+  ],
+  "content": "[{\"id\": \"imr_header\", \"type\": \"header\", \"data\": {\"text\": \"<b>Internal Material Requests</b>\", \"col\": 12}}, {\"id\": \"imr_0\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"New Material Request\", \"col\": 4}}, {\"id\": \"imr_1\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Internal Material Requests\", \"col\": 4}}, {\"id\": \"imr_2\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Management Dashboard\", \"col\": 4}}, {\"id\": \"imr_3\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Account Mapping\", \"col\": 4}}, {\"id\": \"imr_4\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"IMR Settings\", \"col\": 4}}, {\"id\": \"imr_5\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"My Internal Material Requests\", \"col\": 4}}, {\"id\": \"imr_6\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Pending Approval Register\", \"col\": 4}}, {\"id\": \"imr_7\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Stores Issue Register\", \"col\": 4}}, {\"id\": \"imr_8\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Internal Consumption Analysis\", \"col\": 4}}, {\"id\": \"imr_9\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Internal Consumption by Department\", \"col\": 4}}, {\"id\": \"imr_10\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Internal Consumption by Item\", \"col\": 4}}, {\"id\": \"imr_11\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Fulfilment Exception Report\", \"col\": 4}}, {\"id\": \"imr_12\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Cancelled Internal Requests\", \"col\": 4}}, {\"id\": \"imr_13\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"IMR Reconciliation Report\", \"col\": 4}}]",
+  "shortcuts": [
+    {
+      "label": "New Material Request",
+      "type": "DocType",
+      "link_to": "Internal Material Request",
+      "doc_view": "New"
+    },
+    {
+      "label": "Internal Material Requests",
+      "type": "DocType",
+      "link_to": "Internal Material Request",
+      "doc_view": "List"
+    },
+    {
+      "label": "Management Dashboard",
+      "type": "Page",
+      "link_to": "imr-management-dashboard"
+    },
+    {
+      "label": "Account Mapping",
+      "type": "DocType",
+      "link_to": "Internal Material Request Account Mapping",
+      "doc_view": "List"
+    },
+    {
+      "label": "IMR Settings",
+      "type": "DocType",
+      "link_to": "Internal Material Request Settings"
+    },
+    {
+      "label": "My Internal Material Requests",
+      "type": "Report",
+      "link_to": "My Internal Material Requests",
+      "report_ref_doctype": "Internal Material Request"
+    },
+    {
+      "label": "Pending Approval Register",
+      "type": "Report",
+      "link_to": "Pending Approval Register",
+      "report_ref_doctype": "Internal Material Request"
+    },
+    {
+      "label": "Stores Issue Register",
+      "type": "Report",
+      "link_to": "Stores Issue Register",
+      "report_ref_doctype": "Internal Material Request"
+    },
+    {
+      "label": "Internal Consumption Analysis",
+      "type": "Report",
+      "link_to": "Internal Consumption Analysis",
+      "report_ref_doctype": "Internal Material Request"
+    },
+    {
+      "label": "Internal Consumption by Department",
+      "type": "Report",
+      "link_to": "Internal Consumption by Department",
+      "report_ref_doctype": "Internal Material Request"
+    },
+    {
+      "label": "Internal Consumption by Item",
+      "type": "Report",
+      "link_to": "Internal Consumption by Item",
+      "report_ref_doctype": "Internal Material Request"
+    },
+    {
+      "label": "Fulfilment Exception Report",
+      "type": "Report",
+      "link_to": "Fulfilment Exception Report",
+      "report_ref_doctype": "Internal Material Request"
+    },
+    {
+      "label": "Cancelled Internal Requests",
+      "type": "Report",
+      "link_to": "Cancelled Internal Requests",
+      "report_ref_doctype": "Internal Material Request"
+    },
+    {
+      "label": "IMR Reconciliation Report",
+      "type": "Report",
+      "link_to": "IMR Reconciliation Report",
+      "report_ref_doctype": "Internal Material Request"
+    }
+  ],
+  "charts": [],
+  "links": [],
+  "number_cards": [],
+  "sequence_id": 40
+}

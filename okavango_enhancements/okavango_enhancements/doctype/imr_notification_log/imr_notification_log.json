@@ -1,0 +1,43 @@
+{
+  "doctype": "DocType",
+  "name": "IMR Notification Log",
+  "module": "Okavango Enhancements",
+  "engine": "InnoDB",
+  "field_order": [
+    "request",
+    "event_key",
+    "queued_on"
+  ],
+  "fields": [
+    {
+      "fieldname": "request",
+      "label": "Request",
+      "fieldtype": "Data",
+      "reqd": 1
+    },
+    {
+      "fieldname": "event_key",
+      "label": "Event Key",
+      "fieldtype": "Data",
+      "reqd": 1
+    },
+    {
+      "fieldname": "queued_on",
+      "label": "Queued On",
+      "fieldtype": "Datetime",
+      "reqd": 1
+    }
+  ],
+  "permissions": [
+    {
+      "role": "IMR Configuration Manager",
+      "read": 1
+    },
+    {
+      "role": "IMR Finance Reviewer",
+      "read": 1
+    }
+  ],
+  "autoname": "method:autoname",
+  "allow_rename": 0
+}

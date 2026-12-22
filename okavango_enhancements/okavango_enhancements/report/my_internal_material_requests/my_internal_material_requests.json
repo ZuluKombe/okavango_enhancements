@@ -1,0 +1,15 @@
+{
+  "doctype": "Report",
+  "name": "My Internal Material Requests",
+  "report_name": "My Internal Material Requests",
+  "ref_doctype": "Internal Material Request",
+  "module": "Okavango Enhancements",
+  "is_standard": "Yes",
+  "report_type": "Script Report",
+  "roles": [
+    {
+      "role": "IMR Requester"
+    }
+  ],
+  "disabled": 0
+}

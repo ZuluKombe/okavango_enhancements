@@ -1,0 +1,22 @@
+{
+  "doctype": "Page",
+  "name": "imr-management-dashboard",
+  "page_name": "imr-management-dashboard",
+  "title": "IMR Management Dashboard",
+  "module": "Okavango Enhancements",
+  "standard": "Yes",
+  "roles": [
+    {
+      "role": "IMR Approver"
+    },
+    {
+      "role": "IMR Stores Officer"
+    },
+    {
+      "role": "IMR Finance Reviewer"
+    },
+    {
+      "role": "IMR Canceller"
+    }
+  ]
+}

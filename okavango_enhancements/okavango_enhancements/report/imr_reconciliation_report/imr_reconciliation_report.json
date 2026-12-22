@@ -1,0 +1,18 @@
+{
+  "doctype": "Report",
+  "name": "IMR Reconciliation Report",
+  "report_name": "IMR Reconciliation Report",
+  "ref_doctype": "Internal Material Request",
+  "module": "Okavango Enhancements",
+  "is_standard": "Yes",
+  "report_type": "Script Report",
+  "roles": [
+    {
+      "role": "IMR Finance Reviewer"
+    },
+    {
+      "role": "IMR Canceller"
+    }
+  ],
+  "disabled": 0
+}

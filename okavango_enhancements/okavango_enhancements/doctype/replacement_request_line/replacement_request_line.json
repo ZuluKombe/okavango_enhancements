@@ -1,0 +1,128 @@
+{
+ "doctype": "DocType",
+ "module": "Okavango Enhancements",
+ "engine": "InnoDB",
+ "name": "Replacement Request Line",
+ "fields": [
+  {
+   "fieldname": "replace_item",
+   "label": "Replace",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "invoice_row",
+   "label": "Invoice Row",
+   "fieldtype": "Data",
+   "hidden": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "item_code",
+   "label": "Item Code",
+   "fieldtype": "Data",
+   "read_only": 1,
+   "in_list_view": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "item_name",
+   "label": "Item Name",
+   "fieldtype": "Data",
+   "read_only": 1,
+   "in_list_view": 1,
+   "columns": 2
+  },
+  {
+   "fieldname": "qty",
+   "label": "Invoice Qty",
+   "fieldtype": "Float",
+   "read_only": 1,
+   "in_list_view": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "uom",
+   "label": "Invoice UOM",
+   "fieldtype": "Data",
+   "read_only": 1
+  },
+  {
+   "fieldname": "warehouse",
+   "label": "Invoice Warehouse",
+   "fieldtype": "Data",
+   "read_only": 1
+  },
+  {
+   "fieldname": "replace_qty",
+   "label": "Qty to Replace",
+   "fieldtype": "Float",
+   "in_list_view": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "original_item",
+   "label": "Item to Be Replaced",
+   "fieldtype": "Data",
+   "read_only": 1
+  },
+  {
+   "fieldname": "replacement_item",
+   "label": "Item to Replace With",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "columns": 2,
+   "options": "Item"
+  },
+  {
+   "fieldname": "replacement_qty",
+   "label": "Replacement Qty",
+   "fieldtype": "Float",
+   "in_list_view": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "replacement_uom",
+   "label": "Stock UOM",
+   "fieldtype": "Data",
+   "read_only": 1,
+   "fetch_from": "replacement_item.stock_uom",
+   "in_list_view": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "original_stock_qty",
+   "label": "Original Stock Qty",
+   "fieldtype": "Float",
+   "read_only": 1
+  },
+  {
+   "fieldname": "original_stock_uom",
+   "label": "Original Stock UOM",
+   "fieldtype": "Data",
+   "read_only": 1
+  }
+ ],
+ "field_order": [
+  "replace_item",
+  "invoice_row",
+  "item_code",
+  "item_name",
+  "qty",
+  "uom",
+  "warehouse",
+  "replace_qty",
+  "original_item",
+  "replacement_item",
+  "replacement_qty",
+  "replacement_uom",
+  "original_stock_qty",
+  "original_stock_uom"
+ ],
+ "permissions": [],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "istable": 1,
+ "editable_grid": 1
+}

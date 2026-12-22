@@ -1,0 +1,416 @@
+{
+  "doctype": "DocType",
+  "name": "Internal Material Request",
+  "module": "Okavango Enhancements",
+  "engine": "InnoDB",
+  "field_order": [
+    "request_details_section",
+    "company",
+    "request_date",
+    "requested_by",
+    "employee",
+    "employee_name",
+    "department",
+    "request_column_break",
+    "required_date",
+    "request_purpose",
+    "beneficiary",
+    "justification",
+    "supporting_document",
+    "items_section",
+    "items",
+    "approval_section",
+    "workflow_state",
+    "approved_by",
+    "approved_on",
+    "rejected_by",
+    "rejected_on",
+    "rejection_reason",
+    "pending_on",
+    "stock_section",
+    "stock_entry",
+    "stock_posted_on",
+    "total_issue_cost",
+    "expense_account",
+    "cost_center",
+    "fulfilment_section",
+    "fulfilment_status",
+    "issued_by",
+    "issued_on",
+    "issue_remarks",
+    "received_by",
+    "received_on",
+    "receipt_remarks",
+    "cancellation_section",
+    "cancellation_reason",
+    "cancelled_by",
+    "cancelled_on"
+  ],
+  "fields": [
+    {
+      "fieldname": "request_details_section",
+      "label": "Request Details",
+      "fieldtype": "Section Break"
+    },
+    {
+      "fieldname": "company",
+      "label": "Company",
+      "fieldtype": "Link",
+      "options": "Company",
+      "read_only": 1,
+      "no_copy": 1,
+      "reqd": 1
+    },
+    {
+      "fieldname": "request_date",
+      "label": "Request Date",
+      "fieldtype": "Date",
+      "read_only": 1,
+      "no_copy": 1,
+      "reqd": 1,
+      "default": "Today"
+    },
+    {
+      "fieldname": "requested_by",
+      "label": "Requested By",
+      "fieldtype": "Link",
+      "options": "User",
+      "read_only": 1,
+      "no_copy": 1,
+      "reqd": 1,
+      "in_list_view": 1,
+      "search_index": 1
+    },
+    {
+      "fieldname": "employee",
+      "label": "Employee",
+      "fieldtype": "Link",
+      "options": "Employee",
+      "ignore_user_permissions": 1,
+      "read_only": 1,
+      "no_copy": 1,
+      "reqd": 1
+    },
+    {
+      "fieldname": "employee_name",
+      "label": "Employee Name",
+      "fieldtype": "Data",
+      "read_only": 1,
+      "no_copy": 1
+    },
+    {
+      "fieldname": "department",
+      "label": "Department",
+      "fieldtype": "Link",
+      "options": "Department",
+      "read_only": 1,
+      "no_copy": 1,
+      "reqd": 1,
+      "in_standard_filter": 1
+    },
+    {
+      "fieldname": "request_column_break",
+      "label": "",
+      "fieldtype": "Column Break"
+    },
+    {
+      "fieldname": "required_date",
+      "label": "Required Date",
+      "fieldtype": "Date",
+      "reqd": 1,
+      "default": "Today"
+    },
+    {
+      "fieldname": "request_purpose",
+      "label": "Purpose of Request",
+      "fieldtype": "Select",
+      "options": "\nVisitors & Meetings\nStaff Meetings\nGifts\nDonations\nProduct Sampling\nStaff Welfare\nOther Internal Consumption",
+      "reqd": 1,
+      "in_list_view": 1,
+      "in_standard_filter": 1
+    },
+    {
+      "fieldname": "beneficiary",
+      "label": "Beneficiary / Event",
+      "fieldtype": "Data",
+      "reqd": 1
+    },
+    {
+      "fieldname": "justification",
+      "label": "Justification",
+      "fieldtype": "Small Text",
+      "reqd": 1
+    },
+    {
+      "fieldname": "supporting_document",
+      "label": "Supporting Document",
+      "fieldtype": "Attach"
+    },
+    {
+      "fieldname": "items_section",
+      "label": "Items Requested",
+      "fieldtype": "Section Break"
+    },
+    {
+      "fieldname": "items",
+      "label": "Items",
+      "fieldtype": "Table",
+      "options": "Internal Material Request Item",
+      "reqd": 1
+    },
+    {
+      "fieldname": "approval_section",
+      "label": "Approval Details",
+      "fieldtype": "Section Break",
+      "collapsible": 1
+    },
+    {
+      "fieldname": "workflow_state",
+      "label": "Workflow State",
+      "fieldtype": "Link",
+      "options": "Workflow State",
+      "read_only": 1,
+      "no_copy": 1,
+      "allow_on_submit": 1,
+      "default": "Draft",
+      "in_standard_filter": 1
+    },
+    {
+      "fieldname": "approved_by",
+      "label": "Approved By",
+      "fieldtype": "Link",
+      "options": "User",
+      "read_only": 1,
+      "no_copy": 1
+    },
+    {
+      "fieldname": "approved_on",
+      "label": "Approval Time",
+      "fieldtype": "Datetime",
+      "read_only": 1,
+      "no_copy": 1
+    },
+    {
+      "fieldname": "rejected_by",
+      "label": "Rejected By",
+      "fieldtype": "Link",
+      "options": "User",
+      "read_only": 1,
+      "no_copy": 1
+    },
+    {
+      "fieldname": "rejected_on",
+      "label": "Rejected On",
+      "fieldtype": "Datetime",
+      "read_only": 1,
+      "no_copy": 1
+    },
+    {
+      "fieldname": "rejection_reason",
+      "label": "Rejection Reason",
+      "fieldtype": "Small Text",
+      "no_copy": 1
+    },
+    {
+      "fieldname": "pending_on",
+      "label": "Approval Requested On",
+      "fieldtype": "Datetime",
+      "read_only": 1,
+      "no_copy": 1,
+      "hidden": 1
+    },
+    {
+      "fieldname": "stock_section",
+      "label": "Stock Posting",
+      "fieldtype": "Section Break",
+      "collapsible": 1,
+      "permlevel": 1
+    },
+    {
+      "fieldname": "stock_entry",
+      "label": "Stock Entry",
+      "fieldtype": "Link",
+      "options": "Stock Entry",
+      "read_only": 1,
+      "no_copy": 1,
+      "permlevel": 1
+    },
+    {
+      "fieldname": "stock_posted_on",
+      "label": "Posting Time",
+      "fieldtype": "Datetime",
+      "read_only": 1,
+      "no_copy": 1,
+      "permlevel": 1
+    },
+    {
+      "fieldname": "total_issue_cost",
+      "label": "Total Cost at Posting",
+      "fieldtype": "Currency",
+      "read_only": 1,
+      "no_copy": 1,
+      "permlevel": 1
+    },
+    {
+      "fieldname": "expense_account",
+      "label": "Expense Account",
+      "fieldtype": "Link",
+      "options": "Account",
+      "read_only": 1,
+      "no_copy": 1,
+      "permlevel": 1
+    },
+    {
+      "fieldname": "cost_center",
+      "label": "Cost Centre",
+      "fieldtype": "Link",
+      "options": "Cost Center",
+      "read_only": 1,
+      "no_copy": 1,
+      "permlevel": 1
+    },
+    {
+      "fieldname": "fulfilment_section",
+      "label": "Fulfilment Details",
+      "fieldtype": "Section Break"
+    },
+    {
+      "fieldname": "fulfilment_status",
+      "label": "Fulfilment Status",
+      "fieldtype": "Select",
+      "options": "Not Applicable\nAwaiting Physical Issue\nIssued\nReceipt Acknowledged\nCancelled",
+      "read_only": 1,
+      "no_copy": 1,
+      "default": "Not Applicable",
+      "in_list_view": 1,
+      "in_standard_filter": 1
+    },
+    {
+      "fieldname": "issued_by",
+      "label": "Issued By",
+      "fieldtype": "Link",
+      "options": "User",
+      "read_only": 1,
+      "no_copy": 1
+    },
+    {
+      "fieldname": "issued_on",
+      "label": "Issued On",
+      "fieldtype": "Datetime",
+      "read_only": 1,
+      "no_copy": 1
+    },
+    {
+      "fieldname": "issue_remarks",
+      "label": "Issue Remarks",
+      "fieldtype": "Small Text",
+      "read_only": 1,
+      "no_copy": 1
+    },
+    {
+      "fieldname": "received_by",
+      "label": "Received By",
+      "fieldtype": "Link",
+      "options": "User",
+      "read_only": 1,
+      "no_copy": 1
+    },
+    {
+      "fieldname": "received_on",
+      "label": "Received On",
+      "fieldtype": "Datetime",
+      "read_only": 1,
+      "no_copy": 1
+    },
+    {
+      "fieldname": "receipt_remarks",
+      "label": "Receipt Remarks",
+      "fieldtype": "Small Text",
+      "read_only": 1,
+      "no_copy": 1
+    },
+    {
+      "fieldname": "cancellation_section",
+      "label": "Cancellation",
+      "fieldtype": "Section Break",
+      "collapsible": 1
+    },
+    {
+      "fieldname": "cancellation_reason",
+      "label": "Cancellation Reason",
+      "fieldtype": "Small Text",
+      "allow_on_submit": 1,
+      "no_copy": 1
+    },
+    {
+      "fieldname": "cancelled_by",
+      "label": "Cancelled By",
+      "fieldtype": "Link",
+      "options": "User",
+      "read_only": 1,
+      "no_copy": 1
+    },
+    {
+      "fieldname": "cancelled_on",
+      "label": "Cancelled On",
+      "fieldtype": "Datetime",
+      "read_only": 1,
+      "no_copy": 1
+    }
+  ],
+  "permissions": [
+    {
+      "role": "IMR Requester",
+      "read": 1,
+      "write": 1,
+      "create": 1,
+      "report": 1,
+      "if_owner": 1
+    },
+    {
+      "role": "IMR Approver",
+      "read": 1,
+      "write": 1,
+      "submit": 1,
+      "report": 1
+    },
+    {
+      "role": "IMR Stores Officer",
+      "read": 1,
+      "report": 1
+    },
+    {
+      "role": "IMR Finance Reviewer",
+      "read": 1,
+      "report": 1,
+      "export": 1
+    },
+    {
+      "role": "IMR Canceller",
+      "read": 1,
+      "write": 1,
+      "cancel": 1,
+      "report": 1
+    },
+    {
+      "role": "IMR Finance Reviewer",
+      "permlevel": 1,
+      "read": 1
+    },
+    {
+      "role": "IMR Canceller",
+      "permlevel": 1,
+      "read": 1
+    }
+  ],
+  "is_submittable": 1,
+  "queue_in_background": 0,
+  "track_changes": 1,
+  "allow_rename": 0,
+  "autoname": "format:IMR-{YYYY}-{#####}",
+  "naming_rule": "Expression",
+  "title_field": "beneficiary",
+  "search_fields": "requested_by,department,request_purpose,beneficiary",
+  "sort_field": "creation",
+  "sort_order": "DESC"
+}
