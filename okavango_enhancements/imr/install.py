@@ -54,7 +54,7 @@ def seed_workflow():
         (s.APPROVED,"Cancel",s.CANCELLED,s.CANCELLER,1,"doc.fulfilment_status == 'Awaiting Physical Issue' and doc.cancellation_reason")
     ]
     frappe.get_doc(dict(doctype="Workflow",workflow_name=WORKFLOW,document_type=s.IMR,
-        workflow_state_field="workflow_state",is_active=1,override_status=0,send_email_alert=1,
+        workflow_state_field="workflow_state",is_active=1,override_status=0,send_email_alert=0,
         states=[dict(state=state,doc_status=str(status),allow_edit=role) for state,status,role in states],
         transitions=[dict(state=state,action=action,next_state=next_state,allowed=role,
             allow_self_approval=allow,condition=condition)
