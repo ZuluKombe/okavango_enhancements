@@ -76,7 +76,7 @@ def eligible_item(code, user=None):
     item = frappe.get_doc("Item", code)
     if cint(item.disabled) or not cint(item.is_stock_item):
         frappe.throw(f"{code} is disabled or is not a stock item.")
-    if user and not any(frappe.has_permission("Item", p, item, user=user, raise_exception=False)
+    if user and not any(frappe.has_permission("Item", p, item, user=user)
                         for p in ("select", "read")):
         deny("You are not authorised to select this item.")
     return item
