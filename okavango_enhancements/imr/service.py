@@ -306,3 +306,27 @@ def create_stock_entry(request):
             frappe.throw("IMR Stock Entry traceability was changed.")
         validate_posted(entry, lines, mapping)
     return entry
+
+
+def posted_item_costs(entry):
+    """Current native outward valuation, keyed by Stock Entry Detail."""
+    if entry.docstatus != 1 or entry.company != COMPANY or entry.purpose != "Material Issue":
+        frappe.throw("IMR valuation requires a submitted OFL Material Issue.")
+    details = {d.name: d for d in entry.items}
+    costs = defaultdict(float)
+    quantities = defaultdict(float)
+    rows = frappe.get_all("Stock Ledger Entry", filters={
+        "voucher_type": "Stock Entry", "voucher_no": entry.name,
+        "is_cancelled": 0
+    }, fields=["voucher_detail_no", "item_code", "warehouse", "actual_qty",
+               "stock_value_difference"], limit_page_length=0)
+    for row in rows:
+        detail = details.get(row.voucher_detail_no)
+        if not detail or row.item_code != detail.item_code or row.warehouse != detail.s_warehouse:
+            frappe.throw("IMR Stock Ledger detail reference mismatch.")
+        quantities[detail.name] += flt(row.actual_qty)
+        costs[detail.name] -= flt(row.stock_value_difference)
+    for name, detail in details.items():
+        if name not in quantities or abs(quantities[name] + flt(detail.transfer_qty)) > TOLERANCE:
+            frappe.throw("IMR Stock Ledger quantity mismatch; reconcile before reporting.")
+    return dict(costs)
