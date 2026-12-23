@@ -1,0 +1,65 @@
+name: Rename Tool Authorization Tests
+on:
+  pull_request:
+  push:
+    branches: ['feature/rename-tool-v2-5-1']
+jobs:
+  authorization:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Backend guard matrix and syntax
+        run: |
+          python - <<'PY'
+          import ast
+          from pathlib import Path
+          from types import SimpleNamespace
+          path = Path("okavango_enhancements/customer_duplicate_scan.py")
+          source = path.read_text()
+          compile(source, str(path), "exec")
+          tree = ast.parse(source)
+          guard = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "guard")
+          class Denied(Exception): pass
+          def throw(*args): raise Denied(args[0])
+          f = SimpleNamespace(session=SimpleNamespace(), local=SimpleNamespace(), conf={}, throw=throw, PermissionError=Denied)
+          ns = {"frappe": f}
+          exec(compile(ast.Module(body=[guard], type_ignores=[]), str(path), "exec"), ns)
+          count = 0
+          for user in ("Administrator", "zulukombe@gmail.com", "other@example.com", "Guest"):
+              for site in ("okavango-staging.fsn.frappe.cloud", "production.example.com"):
+                  for flag in (None, 0, "0", 1, "1", True, False):
+                      f.session.user, f.local.site, f.conf = user, site, {"enable_customer_duplicate_scan": flag}
+                      expected = user in ("Administrator", "zulukombe@gmail.com") and (site.startswith("okavango-staging.") or flag in (1, "1", True))
+                      try:
+                          ns["guard"]()
+                          actual = True
+                      except Denied:
+                          actual = False
+                      assert actual == expected, (user, site, flag)
+                      count += 1
+          endpoints = [n for n in tree.body if isinstance(n, ast.FunctionDef) and any("whitelist" in ast.unparse(d) for d in n.decorator_list)]
+          assert len(endpoints) == 3
+          for n in endpoints:
+              body = n.body[1:] if ast.get_docstring(n) else n.body
+              assert ast.unparse(body[0]) == "guard()", n.name
+          print(f"{count} guard cases and {len(endpoints)} endpoint guards passed")
+          PY
+      - name: Frontend authorization matrix
+        run: |
+          node --check okavango_enhancements/rename_tool_v2.js
+          node <<'JS'
+          const assert = require('node:assert/strict');
+          let handlers;
+          global.__ = x => x;
+          global.frappe = {session:{},ui:{form:{on:(_,h)=>handlers=h}}};
+          require('./okavango_enhancements/rename_tool_v2.js');
+          for(const user of ['Administrator','zulukombe@gmail.com','Guest','other@example.com']){
+            for(const dt of ['Customer','Supplier']){
+              frappe.session.user=user;
+              let added=0;
+              handlers.setup_customer_duplicate_scan({doc:{select_doctype:dt},remove_custom_button(){},add_custom_button(){added++}});
+              assert.equal(added, Number(dt==='Customer' && ['Administrator','zulukombe@gmail.com'].includes(user)));
+            }
+          }
+          console.log('8 frontend authorization cases passed');
+          JS
