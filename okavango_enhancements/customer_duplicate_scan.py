@@ -1,6 +1,6 @@
 
 # OKAVANGO ENHANCEMENTS
-# Native Rename Tool V2.5.0
+# Native Rename Tool V2.5.1
 # Customer Duplicate Detection and Inspection
 # Deployment Scope: Staging and explicitly enabled sites
 
@@ -134,11 +134,11 @@ def customer_phones(customer):
 
 
 def guard():
-    """Restrict access to Administrator on staging or explicitly enabled sites."""
+    """Restrict access to designated ERP administrators on staging or explicitly enabled sites."""
 
-    if frappe.session.user != "Administrator":
+    if frappe.session.user not in ("Administrator", "zulukombe@gmail.com"):
         frappe.throw(
-            "Administrator access required.",
+            "Designated ERP administrator access required.",
             frappe.PermissionError,
         )
 
@@ -359,7 +359,7 @@ def scan():
         })
 
     return {
-        "version": "2.5.0",
+        "version": "2.5.1",
 
         "total_customers": len(customers),
 
@@ -519,7 +519,7 @@ def inspect_group(phone):
         })
 
     return {
-        "version": "2.5.0",
+        "version": "2.5.1",
 
         "phone": phone,
 
