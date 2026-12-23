@@ -300,7 +300,7 @@ class InternalMaterialRequest(Document):
         self.approved_on = now_datetime()
         self.stock_entry = entry.name
         self.stock_posted_on = now_datetime()
-        self.total_issue_cost = flt(entry.total_outgoing_value)
+        self.total_issue_cost = flt(sum(s.posted_item_costs(entry).values()))
         self.expense_account = entry.items[0].expense_account
         self.cost_center = entry.items[0].cost_center
         self.fulfilment_status = "Awaiting Physical Issue"
