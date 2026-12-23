@@ -290,10 +290,11 @@ class TestProductionReadiness(unittest.TestCase):
             if doctype == self.s.PURPOSE_MASTER:
                 return ["Staff Meetings", "Marketing & Barter"]
             if doctype == "Stock Entry":
-                return [Row(posting_date=date(2026, 12, 22), total_outgoing_value=3.23,
+                return [Row(name="SE-1", posting_date=date(2026, 12, 22),
                             **{self.s.PURPOSE_FIELD: "Staff Meetings"})]
             return []
         self.f.get_all.side_effect = get_all
+        self.s.posted_item_costs = Mock(return_value={"DETAIL-1": 3.23})
         result = self.dashboard().get_dashboard()
         self.assertEqual(result["cost"], 3.23)
         self.assertEqual(result["approved_month"], 1)
@@ -373,6 +374,42 @@ class TestProductionReadiness(unittest.TestCase):
     def test_empty_request_purpose_denied(self):
         with self.assertRaisesRegex(ValidationError, "required"):
             self.s.validate_request_purpose("")
+
+
+
+    def test_posted_item_cost_uses_ledger_not_detail_amount(self):
+        detail = Row(name="D1", item_code="ROLL", s_warehouse="W", transfer_qty=50, amount=77.54)
+        entry = SimpleNamespace(name="SE-1", docstatus=1, company=self.s.COMPANY,
+                                purpose="Material Issue", items=[detail])
+        self.f.get_all.return_value = [Row(voucher_detail_no="D1", item_code="ROLL",
+            warehouse="W", actual_qty=-50, stock_value_difference=-77.53)]
+        self.assertEqual(self.s.posted_item_costs(entry), {"D1": 77.53})
+        self.assertEqual(self.f.get_all.call_args.kwargs["filters"]["is_cancelled"], 0)
+
+    def test_posted_item_cost_multiple_details_and_reposting(self):
+        details = [Row(name=n, item_code="ROLL", s_warehouse="W", transfer_qty=1)
+                   for n in ("D1", "D2")]
+        entry = SimpleNamespace(name="SE-1", docstatus=1, company=self.s.COMPANY,
+                                purpose="Material Issue", items=details)
+        rows = [Row(voucher_detail_no=n, item_code="ROLL", warehouse="W",
+                    actual_qty=-1, stock_value_difference=-v)
+                for n, v in (("D1", 1.18), ("D2", 1.19))]
+        self.f.get_all.return_value = rows
+        self.assertEqual(self.s.posted_item_costs(entry), {"D1": 1.18, "D2": 1.19})
+        rows[0]["stock_value_difference"] = -1.20
+        self.assertEqual(self.s.posted_item_costs(entry)["D1"], 1.20)
+
+    def test_posted_item_cost_missing_ledger_rejected(self):
+        entry = SimpleNamespace(name="SE-1", docstatus=1, company=self.s.COMPANY,
+            purpose="Material Issue", items=[Row(name="D1", transfer_qty=1)])
+        self.f.get_all.return_value = []
+        with self.assertRaisesRegex(ValidationError, "quantity mismatch"):
+            self.s.posted_item_costs(entry)
+
+    def test_posted_item_cost_cancelled_rejected(self):
+        with self.assertRaisesRegex(ValidationError, "submitted"):
+            self.s.posted_item_costs(SimpleNamespace(docstatus=2))
+        self.f.get_all.assert_not_called()
 
 
 if __name__ == "__main__":
