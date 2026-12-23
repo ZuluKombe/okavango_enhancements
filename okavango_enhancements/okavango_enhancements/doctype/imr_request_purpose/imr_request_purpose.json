@@ -1,0 +1,72 @@
+{
+ "actions": [],
+ "autoname": "field:purpose_name",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "purpose_name",
+  "enabled",
+  "description"
+ ],
+ "fields": [
+  {
+   "fieldname": "purpose_name",
+   "fieldtype": "Data",
+   "label": "Request Purpose",
+   "reqd": 1,
+   "unique": 1,
+   "in_list_view": 1,
+   "set_only_once": 1
+  },
+  {
+   "default": "1",
+   "fieldname": "enabled",
+   "fieldtype": "Check",
+   "label": "Enabled",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "description",
+   "fieldtype": "Small Text",
+   "label": "Description"
+  }
+ ],
+ "links": [],
+ "module": "Okavango Enhancements",
+ "name": "IMR Request Purpose",
+ "naming_rule": "By fieldname",
+ "permissions": [
+  {
+   "role": "IMR Configuration Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "select": 1
+  },
+  {
+   "role": "IMR Requester",
+   "select": 1
+  },
+  {
+   "role": "IMR Approver",
+   "read": 1,
+   "select": 1
+  },
+  {
+   "role": "IMR Finance Reviewer",
+   "read": 1,
+   "select": 1
+  },
+  {
+   "role": "IMR Stores Officer",
+   "select": 1
+  },
+  {
+   "role": "IMR Canceller",
+   "select": 1
+  }
+ ],
+ "sort_field": "purpose_name",
+ "sort_order": "ASC",
+ "track_changes": 1
+}

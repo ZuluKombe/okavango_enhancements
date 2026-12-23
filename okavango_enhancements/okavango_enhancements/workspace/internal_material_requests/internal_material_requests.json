@@ -26,7 +26,7 @@
       "role": "IMR Configuration Manager"
     }
   ],
-  "content": "[{\"id\": \"imr_header\", \"type\": \"header\", \"data\": {\"text\": \"<b>Internal Material Requests</b>\", \"col\": 12}}, {\"id\": \"imr_0\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"New Material Request\", \"col\": 4}}, {\"id\": \"imr_1\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Internal Material Requests\", \"col\": 4}}, {\"id\": \"imr_2\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Management Dashboard\", \"col\": 4}}, {\"id\": \"imr_3\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Account Mapping\", \"col\": 4}}, {\"id\": \"imr_4\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"IMR Settings\", \"col\": 4}}, {\"id\": \"imr_5\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"My Internal Material Requests\", \"col\": 4}}, {\"id\": \"imr_6\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Pending Approval Register\", \"col\": 4}}, {\"id\": \"imr_7\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Stores Issue Register\", \"col\": 4}}, {\"id\": \"imr_8\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Internal Consumption Analysis\", \"col\": 4}}, {\"id\": \"imr_9\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Internal Consumption by Department\", \"col\": 4}}, {\"id\": \"imr_10\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Internal Consumption by Item\", \"col\": 4}}, {\"id\": \"imr_11\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Fulfilment Exception Report\", \"col\": 4}}, {\"id\": \"imr_12\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Cancelled Internal Requests\", \"col\": 4}}, {\"id\": \"imr_13\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"IMR Reconciliation Report\", \"col\": 4}}]",
+  "content": "[{\"id\": \"imr_header\", \"type\": \"header\", \"data\": {\"text\": \"<b>Internal Material Requests</b>\", \"col\": 12}}, {\"id\": \"imr_0\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"New Material Request\", \"col\": 4}}, {\"id\": \"imr_1\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Internal Material Requests\", \"col\": 4}}, {\"id\": \"imr_2\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Management Dashboard\", \"col\": 4}}, {\"id\": \"imr_14\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"IMR Request Purpose\", \"col\": 4}}, {\"id\": \"imr_3\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Account Mapping\", \"col\": 4}}, {\"id\": \"imr_4\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"IMR Settings\", \"col\": 4}}, {\"id\": \"imr_5\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"My Internal Material Requests\", \"col\": 4}}, {\"id\": \"imr_6\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Pending Approval Register\", \"col\": 4}}, {\"id\": \"imr_7\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Stores Issue Register\", \"col\": 4}}, {\"id\": \"imr_8\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Internal Consumption Analysis\", \"col\": 4}}, {\"id\": \"imr_9\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Internal Consumption by Department\", \"col\": 4}}, {\"id\": \"imr_10\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Internal Consumption by Item\", \"col\": 4}}, {\"id\": \"imr_11\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Fulfilment Exception Report\", \"col\": 4}}, {\"id\": \"imr_12\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Cancelled Internal Requests\", \"col\": 4}}, {\"id\": \"imr_13\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"IMR Reconciliation Report\", \"col\": 4}}]",
   "shortcuts": [
     {
       "label": "New Material Request",
@@ -44,6 +44,12 @@
       "label": "Management Dashboard",
       "type": "Page",
       "link_to": "imr-management-dashboard"
+    },
+    {
+      "label": "IMR Request Purpose",
+      "type": "DocType",
+      "link_to": "IMR Request Purpose",
+      "doc_view": "List"
     },
     {
       "label": "Account Mapping",

@@ -1,4 +1,4 @@
-"""Role-gated reports. Use current Stock Entry Detail amount, not snapshot or selling price."""
+"""Role-gated reports using current active Stock Ledger valuation."""
 from collections import defaultdict
 import frappe
 from frappe.utils import flt, getdate, get_datetime, now_datetime, nowdate
@@ -85,10 +85,11 @@ def detail_rows(rows, cancelled=False):
         entry = frappe.get_doc("Stock Entry",row.stock_entry)
         if entry.get(s.REFERENCE)!=row.name or entry.company!=s.COMPANY or entry.docstatus != (2 if cancelled else 1):
             continue
+        costs = s.posted_item_costs(entry) if not cancelled else {}
         for detail in entry.items:
             out.append(dict(row,stock_entry=entry.name,item_code=detail.item_code,item_name=detail.item_name,
                 stock_qty=detail.transfer_qty,stock_uom=detail.stock_uom,warehouse=detail.s_warehouse,
-                inventory_cost=flt(detail.amount),expense_account=detail.expense_account,cost_center=detail.cost_center))
+                inventory_cost=costs[detail.name] if not cancelled else None,expense_account=detail.expense_account,cost_center=detail.cost_center))
     return out
 
 
@@ -134,6 +135,10 @@ def reconcile(rows, filters):
                 fields=["item_code","warehouse","actual_qty","stock_value_difference"],limit_page_length=0)
             for d in sle: ledger_qty[(d.item_code,d.warehouse)]+=flt(d.actual_qty)
             if e.docstatus==1:
+                try:
+                    s.posted_item_costs(entry)
+                except frappe.ValidationError as exc:
+                    add(r.name,e.name,str(exc))
                 if set(expected_sle)!=set(ledger_qty) or any(abs(expected_sle[k]-ledger_qty[k])>s.TOLERANCE for k in expected_sle):
                     add(r.name,e.name,"Stock Ledger quantity mismatch.")
                 if frappe.db.get_value("Company",s.COMPANY,"enable_perpetual_inventory"):
@@ -142,7 +147,7 @@ def reconcile(rows, filters):
                     costs={d.expense_account for d in entry.items}
                     expense=sum(flt(d.debit)-flt(d.credit) for d in gl if d.account in costs)
                     valuation=-sum(flt(d.stock_value_difference) for d in sle)
-                    if not gl or abs(expense-valuation)>0.02 or abs(sum(flt(d.debit)-flt(d.credit) for d in gl))>0.02:
+                    if not gl or abs(flt(expense-valuation, 2))>0 or abs(flt(sum(flt(d.debit)-flt(d.credit) for d in gl), 2))>0:
                         add(r.name,e.name,"General Ledger expense or balance differs from current stock valuation.")
             elif e.docstatus==2:
                 if sle and any(abs(x)>s.TOLERANCE for x in ledger_qty.values()):

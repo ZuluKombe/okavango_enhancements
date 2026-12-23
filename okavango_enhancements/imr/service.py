@@ -9,6 +9,7 @@ from frappe.utils import cint, flt, getdate, nowdate, nowtime
 IMR = "Internal Material Request"
 SETTINGS = "Internal Material Request Settings"
 MAPPING = "Internal Material Request Account Mapping"
+PURPOSE_MASTER = "IMR Request Purpose"
 COMPANY = "Okavango Foods Limited"
 STOCK_ENTRY_TYPE = "Gifts and Donations"
 REFERENCE = "custom_internal_material_request"
@@ -133,16 +134,61 @@ def validate_account(expense_account, cost_center, require_config=False):
     if cc.company != COMPANY or cint(cc.is_group) or cint(cc.get("disabled")):
         frappe.throw("The configured cost centre is invalid.")
 
+def validate_request_purpose(purpose, require_enabled=True):
+    if not purpose:
+        frappe.throw("Request Purpose is required.")
+
+    record = frappe.db.get_value(
+        PURPOSE_MASTER,
+        purpose,
+        ["name", "enabled"],
+        as_dict=True
+    )
+
+    if not record:
+        frappe.throw("Invalid IMR Request Purpose.")
+
+    if require_enabled and not cint(record.enabled):
+        frappe.throw(
+            f"Request Purpose '{purpose}' is disabled."
+        )
+
+    return record
+
+
 
 def account_mapping(purpose, department):
-    rows = frappe.get_all(MAPPING, filters={
-        "company": COMPANY, "request_purpose": purpose, "department": department, "enabled": 1
-    }, fields=["expense_account", "cost_center"], limit_page_length=2)
+    validate_request_purpose(purpose)
+
+    rows = frappe.get_all(
+        MAPPING,
+        filters={
+            "company": COMPANY,
+            "request_purpose": purpose,
+            "department": department,
+            "enabled": 1
+        },
+        fields=["expense_account", "cost_center"],
+        limit_page_length=2
+    )
+
     if len(rows) != 1:
-        frappe.throw(f"Exactly one enabled IMR account mapping is required for {purpose} / {department}.")
+        frappe.throw(
+            f"Exactly one enabled IMR account mapping is required "
+            f"for {purpose} / {department}. "
+            "Contact the IMR Configuration Manager."
+        )
+
     mapping = rows[0]
-    validate_account(mapping.expense_account, mapping.cost_center, require_config=True)
+
+    validate_account(
+        mapping.expense_account,
+        mapping.cost_center,
+        require_config=True
+    )
+
     return mapping
+
 
 
 def validate_stock(lines):
@@ -260,3 +306,27 @@ def create_stock_entry(request):
             frappe.throw("IMR Stock Entry traceability was changed.")
         validate_posted(entry, lines, mapping)
     return entry
+
+
+def posted_item_costs(entry):
+    """Current native outward valuation, keyed by Stock Entry Detail."""
+    if entry.docstatus != 1 or entry.company != COMPANY or entry.purpose != "Material Issue":
+        frappe.throw("IMR valuation requires a submitted OFL Material Issue.")
+    details = {d.name: d for d in entry.items}
+    costs = defaultdict(float)
+    quantities = defaultdict(float)
+    rows = frappe.get_all("Stock Ledger Entry", filters={
+        "voucher_type": "Stock Entry", "voucher_no": entry.name,
+        "is_cancelled": 0
+    }, fields=["voucher_detail_no", "item_code", "warehouse", "actual_qty",
+               "stock_value_difference"], limit_page_length=0)
+    for row in rows:
+        detail = details.get(row.voucher_detail_no)
+        if not detail or row.item_code != detail.item_code or row.warehouse != detail.s_warehouse:
+            frappe.throw("IMR Stock Ledger detail reference mismatch.")
+        quantities[detail.name] += flt(row.actual_qty)
+        costs[detail.name] -= flt(row.stock_value_difference)
+    for name, detail in details.items():
+        if name not in quantities or abs(quantities[name] + flt(detail.transfer_qty)) > TOLERANCE:
+            frappe.throw("IMR Stock Ledger quantity mismatch; reconcile before reporting.")
+    return dict(costs)

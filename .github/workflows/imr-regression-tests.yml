@@ -1,0 +1,59 @@
+name: IMR Regression and Security Tests
+
+on:
+  push:
+    branches:
+      - feature/imr-v1-3-mapping-controls
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  imr-regression:
+    name: IMR Regression Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Validate IMR Python syntax
+        run: |
+          python -m compileall -q okavango_enhancements/imr
+
+      - name: Run IMR production readiness tests
+        run: |
+          python okavango_enhancements/imr/test_production_readiness.py
+
+      - name: Validate IMR JavaScript syntax
+        run: |
+          find okavango_enhancements -type f -name "*.js" \
+            \( -path "*internal_material_request*" -o -path "*imr_*" \) \
+            -exec node --check {} \;
+
+      - name: Validate IMR JSON files
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          count = 0
+
+          for path in Path("okavango_enhancements").rglob("*.json"):
+              if "internal_material_request" in str(path) or "imr_" in str(path):
+                  json.loads(path.read_text(encoding="utf-8-sig"))
+                  print("PASS:", path)
+                  count += 1
+
+          print("JSON files validated:", count)
+          PY
