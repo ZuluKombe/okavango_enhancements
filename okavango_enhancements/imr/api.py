@@ -35,59 +35,23 @@ def get_available_request_purposes(
     page_len,
     filters=None
 ):
-    employee = s.require_role(s.REQUESTER)
+    s.require_role(s.REQUESTER)
 
     if doctype != s.PURPOSE_MASTER:
         frappe.throw("Invalid request purpose search.")
 
-    if not employee.department:
-        frappe.throw(
-            "Your employee record has no assigned department."
-        )
-
-    mappings = frappe.get_all(
-        s.MAPPING,
-        filters={
-            "company": s.COMPANY,
-            "department": employee.department,
-            "enabled": 1
-        },
-        fields=["request_purpose"],
-        order_by="request_purpose asc"
+    purposes = frappe.get_all(
+        s.PURPOSE_MASTER,
+        filters={"enabled": 1},
+        fields=["name"],
+        order_by="name asc"
     )
 
-    available = []
-    seen = set()
     search_text = (txt or "").strip().casefold()
-
-    for mapping in mappings:
-        purpose = mapping.request_purpose
-
-        if not purpose or purpose in seen:
-            continue
-
-        seen.add(purpose)
-
-        if search_text not in purpose.casefold():
-            continue
-
-        if not frappe.db.get_value(
-            s.PURPOSE_MASTER,
-            purpose,
-            "enabled"
-        ):
-            continue
-
-        try:
-            s.account_mapping(
-                purpose,
-                employee.department
-            )
-        except frappe.ValidationError:
-            frappe.clear_messages()
-            continue
-
-        available.append((purpose,))
+    available = [
+        (row.name,) for row in purposes
+        if search_text in row.name.casefold()
+    ]
 
     offset = max(0, cint(start))
     limit = max(1, min(cint(page_len), 100))
