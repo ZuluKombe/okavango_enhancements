@@ -1,6 +1,6 @@
 /*
  * OKAVANGO ENHANCEMENTS
- * Native Rename Tool V2.5.0
+ * Native Rename Tool V2.5.1
  *
  * Customer Duplicate Detection
  * Status Filtering
@@ -27,7 +27,7 @@ frappe.ui.form.on("Rename Tool", {
         );
 
         if (
-            frappe.session.user !== "Administrator" ||
+            !["Administrator", "zulukombe@gmail.com"].includes(frappe.session.user) ||
             frm.doc.select_doctype !== "Customer"
         ) {
             return;
@@ -56,7 +56,7 @@ frappe.ui.form.on("Rename Tool", {
             frappe.utils.escape_html(String(value ?? ""));
 
         const groups = data.groups || [];
-        if (data.version !== "2.5.0") {
+        if (data.version !== "2.5.1") {
             frappe.msgprint(__("Backend version mismatch. Refresh after deployment."));
             return;
         }
@@ -80,7 +80,7 @@ frappe.ui.form.on("Rename Tool", {
         `).join("");
 
         const dialog = new frappe.ui.Dialog({
-            title: __("Customer Duplicate Scan V2.5.0"),
+            title: __("Customer Duplicate Scan V2.5.1"),
             size: "extra-large",
             fields: [
                 {
