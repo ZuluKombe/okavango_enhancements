@@ -306,7 +306,14 @@ class InternalMaterialRequest(Document):
         self.fulfilment_status = "Awaiting Physical Issue"
 
     def before_update_after_submit(self):
-        s.require_role(s.CANCELLER)
+        s.require_role(
+            s.CANCELLER,
+            employee=(frappe.session.user != "Administrator")
+        )
+        if not frappe.db.get_value(
+            "User", frappe.session.user, "enabled"
+        ):
+            s.deny("Cancellation requires an enabled user.")
 
         old = lock_previous(self)
 
@@ -329,7 +336,14 @@ class InternalMaterialRequest(Document):
         freeze(self, old)
 
     def before_cancel(self):
-        s.require_role(s.CANCELLER)
+        s.require_role(
+            s.CANCELLER,
+            employee=(frappe.session.user != "Administrator")
+        )
+        if not frappe.db.get_value(
+            "User", frappe.session.user, "enabled"
+        ):
+            s.deny("Cancellation requires an enabled user.")
 
         old = lock_previous(self)
 
