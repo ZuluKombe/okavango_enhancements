@@ -1,6 +1,6 @@
 /*
  * OKAVANGO ENHANCEMENTS
- * Native Rename Tool V2.4.1
+ * Native Rename Tool V2.5.0
  *
  * Customer Duplicate Detection
  * Status Filtering
@@ -9,7 +9,7 @@
  * Bulk Candidate Selection
  * Approved CSV Batch Generation
  *
- * Deployment Scope: Staging Only
+ * Deployment Scope: Staging and explicitly enabled sites
  */
 
 frappe.ui.form.on("Rename Tool", {
@@ -28,9 +28,7 @@ frappe.ui.form.on("Rename Tool", {
 
         if (
             frappe.session.user !== "Administrator" ||
-            frm.doc.select_doctype !== "Customer" ||
-            window.location.hostname !==
-                "okavango-staging.fsn.frappe.cloud"
+            frm.doc.select_doctype !== "Customer"
         ) {
             return;
         }
@@ -58,7 +56,7 @@ frappe.ui.form.on("Rename Tool", {
             frappe.utils.escape_html(String(value ?? ""));
 
         const groups = data.groups || [];
-        if (data.version !== "2.4.1") {
+        if (data.version !== "2.5.0") {
             frappe.msgprint(__("Backend version mismatch. Refresh after deployment."));
             return;
         }
@@ -82,7 +80,7 @@ frappe.ui.form.on("Rename Tool", {
         `).join("");
 
         const dialog = new frappe.ui.Dialog({
-            title: __("Customer Duplicate Scan V2.4.1"),
+            title: __("Customer Duplicate Scan V2.5.0"),
             size: "extra-large",
             fields: [
                 {
