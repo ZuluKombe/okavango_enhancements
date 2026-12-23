@@ -1,4 +1,4 @@
-"""Role-gated reports. Use current Stock Entry Detail amount, not snapshot or selling price."""
+"""Role-gated reports using current active Stock Ledger valuation."""
 from collections import defaultdict
 import frappe
 from frappe.utils import flt, getdate, get_datetime, now_datetime, nowdate
@@ -85,10 +85,11 @@ def detail_rows(rows, cancelled=False):
         entry = frappe.get_doc("Stock Entry",row.stock_entry)
         if entry.get(s.REFERENCE)!=row.name or entry.company!=s.COMPANY or entry.docstatus != (2 if cancelled else 1):
             continue
+        costs = s.posted_item_costs(entry) if not cancelled else {}
         for detail in entry.items:
             out.append(dict(row,stock_entry=entry.name,item_code=detail.item_code,item_name=detail.item_name,
                 stock_qty=detail.transfer_qty,stock_uom=detail.stock_uom,warehouse=detail.s_warehouse,
-                inventory_cost=flt(detail.amount),expense_account=detail.expense_account,cost_center=detail.cost_center))
+                inventory_cost=costs[detail.name] if not cancelled else None,expense_account=detail.expense_account,cost_center=detail.cost_center))
     return out
 
 
