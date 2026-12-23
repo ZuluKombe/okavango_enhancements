@@ -123,8 +123,8 @@
     {
       "fieldname": "request_purpose",
       "label": "Purpose of Request",
-      "fieldtype": "Select",
-      "options": "\nVisitors & Meetings\nStaff Meetings\nGifts\nDonations\nProduct Sampling\nStaff Welfare\nOther Internal Consumption",
+      "fieldtype": "Link",
+      "options": "IMR Request Purpose",
       "reqd": 1,
       "in_list_view": 1,
       "in_standard_filter": 1
