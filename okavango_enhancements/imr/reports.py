@@ -135,6 +135,10 @@ def reconcile(rows, filters):
                 fields=["item_code","warehouse","actual_qty","stock_value_difference"],limit_page_length=0)
             for d in sle: ledger_qty[(d.item_code,d.warehouse)]+=flt(d.actual_qty)
             if e.docstatus==1:
+                try:
+                    s.posted_item_costs(entry)
+                except frappe.ValidationError as exc:
+                    add(r.name,e.name,str(exc))
                 if set(expected_sle)!=set(ledger_qty) or any(abs(expected_sle[k]-ledger_qty[k])>s.TOLERANCE for k in expected_sle):
                     add(r.name,e.name,"Stock Ledger quantity mismatch.")
                 if frappe.db.get_value("Company",s.COMPANY,"enable_perpetual_inventory"):
@@ -143,7 +147,7 @@ def reconcile(rows, filters):
                     costs={d.expense_account for d in entry.items}
                     expense=sum(flt(d.debit)-flt(d.credit) for d in gl if d.account in costs)
                     valuation=-sum(flt(d.stock_value_difference) for d in sle)
-                    if not gl or abs(expense-valuation)>0.02 or abs(sum(flt(d.debit)-flt(d.credit) for d in gl))>0.02:
+                    if not gl or abs(flt(expense-valuation, 2))>0 or abs(flt(sum(flt(d.debit)-flt(d.credit) for d in gl), 2))>0:
                         add(r.name,e.name,"General Ledger expense or balance differs from current stock valuation.")
             elif e.docstatus==2:
                 if sle and any(abs(x)>s.TOLERANCE for x in ledger_qty.values()):
