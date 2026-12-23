@@ -70,12 +70,26 @@ def seed_select_permissions():
             add_permission(doctype,s.REQUESTER,ptype="select")
             frappe.clear_cache(doctype=doctype)
 
+def seed_request_purposes():
+    """Preserve the original IMR purposes without overwriting configuration."""
+    for purpose in s.PURPOSES:
+        if not frappe.db.exists("IMR Request Purpose", purpose):
+            frappe.get_doc({
+                "doctype": "IMR Request Purpose",
+                "purpose_name": purpose,
+                "enabled": 1
+            }).insert(ignore_permissions=True)
+
+    frappe.clear_cache(doctype="IMR Request Purpose")
+
 
 def seed_imr():
     seed_roles()
+    seed_request_purposes()
     seed_stock_fields()
     seed_workflow()
     seed_select_permissions()
-    # Single Settings' default is off. Never automatically alter existing
-    # enabled settings, role assignments, accounts, warehouses, or Stock Settings.
+    # Preserve existing settings, role assignments,
+    # accounts, warehouses and Stock Settings.
     frappe.clear_cache(doctype=s.IMR)
+
