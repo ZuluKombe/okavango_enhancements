@@ -47,6 +47,8 @@ class TestProductionReadiness(unittest.TestCase):
     def setUp(self):
         self.f = Mock()
         self.f.whitelist = lambda **kwargs: lambda fn: fn
+        self.f.validate_and_sanitize_search_inputs = lambda fn: fn
+        self.f.ValidationError = ValidationError
         self.f.throw = throw
         self.f.PermissionError = PermissionDenied
         self.f.session.user = "requester"
@@ -168,6 +170,7 @@ class TestProductionReadiness(unittest.TestCase):
             self.s.validate_account(account.name, "HR", require_config=True)
 
     def test_missing_or_duplicate_mapping(self):
+        self.f.db.get_value.return_value = Row(name="Staff Meetings", enabled=1)
         for count in (0, 2):
             with self.subTest(count=count):
                 self.f.get_all.return_value = [Row(expense_account="E", cost_center="C")] * count
@@ -284,12 +287,19 @@ class TestProductionReadiness(unittest.TestCase):
         def get_all(doctype, **kwargs):
             if doctype == "Employee":
                 return [Row(name="EMP-1", department="HR")]
-            return [Row(posting_date=date(2026, 12, 22), total_outgoing_value=3.23,
-                        **{self.s.PURPOSE_FIELD: "Staff Meetings"})]
+            if doctype == self.s.PURPOSE_MASTER:
+                return ["Staff Meetings", "Marketing & Barter"]
+            if doctype == "Stock Entry":
+                return [Row(posting_date=date(2026, 12, 22), total_outgoing_value=3.23,
+                            **{self.s.PURPOSE_FIELD: "Staff Meetings"})]
+            return []
         self.f.get_all.side_effect = get_all
         result = self.dashboard().get_dashboard()
         self.assertEqual(result["cost"], 3.23)
         self.assertEqual(result["approved_month"], 1)
+        values = dict(zip(result["purpose_labels"], result["purpose_values"]))
+        self.assertEqual(values["Staff Meetings"], 3.23)
+        self.assertEqual(values["Marketing & Barter"], 0)
 
     def reconcile_cancelled(self, active_gl):
         r = module(HERE / "reports.py", frappe=self.f, s=self.s, scope=self.p.scope,
@@ -338,6 +348,31 @@ class TestProductionReadiness(unittest.TestCase):
         h = module(HERE / "stock_entry_hooks.py", frappe=self.f, s=self.s)
         with self.assertRaises(PermissionDenied):
             h.protect_direct_request_update(self.doc())
+
+
+    def test_dynamic_request_purpose_accepted(self):
+        self.f.db.get_value.return_value = Row(name="Marketing & Barter", enabled=1)
+        result = self.s.validate_request_purpose("Marketing & Barter")
+        self.assertEqual(result.name, "Marketing & Barter")
+
+    def test_unknown_request_purpose_denied(self):
+        self.f.db.get_value.return_value = None
+        with self.assertRaisesRegex(ValidationError, "Invalid IMR Request Purpose"):
+            self.s.validate_request_purpose("Unknown Purpose")
+
+    def test_disabled_request_purpose_denied(self):
+        self.f.db.get_value.return_value = Row(name="Marketing & Barter", enabled=0)
+        with self.assertRaisesRegex(ValidationError, "disabled"):
+            self.s.validate_request_purpose("Marketing & Barter")
+
+    def test_disabled_historical_purpose_readable(self):
+        self.f.db.get_value.return_value = Row(name="Staff Meetings", enabled=0)
+        result = self.s.validate_request_purpose("Staff Meetings", require_enabled=False)
+        self.assertEqual(result.name, "Staff Meetings")
+
+    def test_empty_request_purpose_denied(self):
+        with self.assertRaisesRegex(ValidationError, "required"):
+            self.s.validate_request_purpose("")
 
 
 if __name__ == "__main__":
