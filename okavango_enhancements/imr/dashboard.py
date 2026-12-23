@@ -84,7 +84,7 @@ def get_dashboard():
                     s.REFERENCE,
                     s.PURPOSE_FIELD,
                     "posting_date",
-                    "total_outgoing_value"
+                    "name"
                 ],
                 limit_page_length=0
             )
@@ -94,7 +94,7 @@ def get_dashboard():
                     entry.posting_date
                 ).strftime("%Y-%m")
 
-                value = flt(entry.total_outgoing_value)
+                value = sum(s.posted_item_costs(frappe.get_doc("Stock Entry", entry.name)).values())
 
                 totals[month] += value
 
