@@ -9,6 +9,7 @@ from frappe.utils import cint, flt, getdate, nowdate, nowtime
 IMR = "Internal Material Request"
 SETTINGS = "Internal Material Request Settings"
 MAPPING = "Internal Material Request Account Mapping"
+PURPOSE_MASTER = "IMR Request Purpose"
 COMPANY = "Okavango Foods Limited"
 STOCK_ENTRY_TYPE = "Gifts and Donations"
 REFERENCE = "custom_internal_material_request"
@@ -133,16 +134,61 @@ def validate_account(expense_account, cost_center, require_config=False):
     if cc.company != COMPANY or cint(cc.is_group) or cint(cc.get("disabled")):
         frappe.throw("The configured cost centre is invalid.")
 
+def validate_request_purpose(purpose, require_enabled=True):
+    if not purpose:
+        frappe.throw("Request Purpose is required.")
+
+    record = frappe.db.get_value(
+        PURPOSE_MASTER,
+        purpose,
+        ["name", "enabled"],
+        as_dict=True
+    )
+
+    if not record:
+        frappe.throw("Invalid IMR Request Purpose.")
+
+    if require_enabled and not cint(record.enabled):
+        frappe.throw(
+            f"Request Purpose '{purpose}' is disabled."
+        )
+
+    return record
+
+
 
 def account_mapping(purpose, department):
-    rows = frappe.get_all(MAPPING, filters={
-        "company": COMPANY, "request_purpose": purpose, "department": department, "enabled": 1
-    }, fields=["expense_account", "cost_center"], limit_page_length=2)
+    validate_request_purpose(purpose)
+
+    rows = frappe.get_all(
+        MAPPING,
+        filters={
+            "company": COMPANY,
+            "request_purpose": purpose,
+            "department": department,
+            "enabled": 1
+        },
+        fields=["expense_account", "cost_center"],
+        limit_page_length=2
+    )
+
     if len(rows) != 1:
-        frappe.throw(f"Exactly one enabled IMR account mapping is required for {purpose} / {department}.")
+        frappe.throw(
+            f"Exactly one enabled IMR account mapping is required "
+            f"for {purpose} / {department}. "
+            "Contact the IMR Configuration Manager."
+        )
+
     mapping = rows[0]
-    validate_account(mapping.expense_account, mapping.cost_center, require_config=True)
+
+    validate_account(
+        mapping.expense_account,
+        mapping.cost_center,
+        require_config=True
+    )
+
     return mapping
+
 
 
 def validate_stock(lines):
