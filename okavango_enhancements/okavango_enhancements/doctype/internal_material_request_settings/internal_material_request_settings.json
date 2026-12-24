@@ -5,6 +5,7 @@
   "engine": "InnoDB",
   "field_order": [
     "enabled",
+    "allow_cross_company_imr_monitoring",
     "prohibited_accounts",
     "approval_reminder_hours",
     "issue_reminder_minutes",
@@ -18,6 +19,13 @@
       "label": "Enable Internal Material Request Posting",
       "fieldtype": "Check",
       "default": "0"
+    },
+    {
+      "fieldname": "allow_cross_company_imr_monitoring",
+      "label": "Allow Cross-Company IMR Monitoring",
+      "fieldtype": "Check",
+      "default": "0",
+      "description": "Read-only OFL IMR monitoring for enabled OCL employees with System Manager, IMR Configuration Manager and IMR Finance Reviewer roles."
     },
     {
       "fieldname": "prohibited_accounts",
