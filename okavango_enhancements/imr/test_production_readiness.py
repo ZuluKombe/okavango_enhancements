@@ -67,6 +67,41 @@ class TestProductionReadiness(unittest.TestCase):
         return Row(name="IMR-1", requested_by=user, company=company or self.s.COMPANY,
                    is_new=lambda: False)
 
+    def test_negative_enabled_item_with_sufficient_stock(self):
+        self.f.db.sql.return_value = [Row(actual_qty=10)]
+        self.s.validate_stock([Row(item_code="A", warehouse="W", stock_qty=10, allow_negative_stock=1)])
+        self.assertIn("FOR UPDATE", self.f.db.sql.call_args.args[0])
+
+    def test_negative_enabled_item_insufficient_aggregated_stock(self):
+        self.f.db.sql.return_value = [Row(actual_qty=10)]
+        line = Row(item_code="A", warehouse="W", stock_qty=6, allow_negative_stock=1)
+        with self.assertRaisesRegex(ValidationError, "Insufficient stock"):
+            self.s.validate_stock([line, line])
+
+    def test_missing_bin_blocks(self):
+        self.f.db.sql.return_value = []
+        with self.assertRaisesRegex(ValidationError, "Insufficient stock"):
+            self.s.validate_stock([Row(item_code="A", warehouse="W", stock_qty=1)])
+
+    def test_posted_negative_bin_blocks(self):
+        self.f.db.sql.return_value = [Row(actual_qty=-1)]
+        with self.assertRaises(ValidationError):
+            self.s.validate_nonnegative_posted_stock(Row(name="SE"), [Row(item_code="A", warehouse="W")])
+
+    def test_posted_negative_ledger_blocks(self):
+        self.f.db.sql.side_effect = [[Row(actual_qty=0)], [Row(item_code="A", warehouse="W", qty_after_transaction=-1)]]
+        with self.assertRaises(ValidationError):
+            self.s.validate_nonnegative_posted_stock(Row(name="SE"), [Row(item_code="A", warehouse="W")])
+
+    def test_posted_zero_stock_passes(self):
+        self.f.db.sql.side_effect = [[Row(actual_qty=0)], [Row(item_code="A", warehouse="W", qty_after_transaction=0)]]
+        self.s.validate_nonnegative_posted_stock(Row(name="SE"), [Row(item_code="A", warehouse="W")])
+
+    def test_missing_posted_ledger_blocks(self):
+        self.f.db.sql.side_effect = [[Row(actual_qty=0)], []]
+        with self.assertRaises(ValidationError):
+            self.s.validate_nonnegative_posted_stock(Row(name="SE"), [Row(item_code="A", warehouse="W")])
+
     def test_only_employee_link_ignores_user_permissions(self):
         fields = json.loads((CONTROLLER / "internal_material_request.json").read_text())["fields"]
         exceptions = {f["fieldname"] for f in fields if f.get("ignore_user_permissions")}
