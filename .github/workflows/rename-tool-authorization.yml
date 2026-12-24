@@ -2,7 +2,7 @@ name: Rename Tool Authorization Tests
 on:
   pull_request:
   push:
-    branches: ['feature/rename-tool-v2-5-1']
+    branches: ['feature/rename-tool-v2-5-2']
 jobs:
   authorization:
     runs-on: ubuntu-latest
@@ -21,15 +21,16 @@ jobs:
           guard = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "guard")
           class Denied(Exception): pass
           def throw(*args): raise Denied(args[0])
-          f = SimpleNamespace(session=SimpleNamespace(), local=SimpleNamespace(), conf={}, throw=throw, PermissionError=Denied)
+          f = SimpleNamespace(session=SimpleNamespace(), db=SimpleNamespace(), throw=throw, PermissionError=Denied)
           ns = {"frappe": f}
           exec(compile(ast.Module(body=[guard], type_ignores=[]), str(path), "exec"), ns)
           count = 0
           for user in ("Administrator", "zulukombe@gmail.com", "other@example.com", "Guest"):
               for site in ("okavango-staging.fsn.frappe.cloud", "production.example.com"):
                   for flag in (None, 0, "0", 1, "1", True, False):
-                      f.session.user, f.local.site, f.conf = user, site, {"enable_customer_duplicate_scan": flag}
-                      expected = user in ("Administrator", "zulukombe@gmail.com") and (site.startswith("okavango-staging.") or flag in (1, "1", True))
+                      f.session.user = user
+                      f.db.get_single_value = lambda dt, field: flag
+                      expected = user in ("Administrator", "zulukombe@gmail.com") and flag in (1, "1", True)
                       try:
                           ns["guard"]()
                           actual = True
@@ -42,6 +43,24 @@ jobs:
           for n in endpoints:
               body = n.body[1:] if ast.get_docstring(n) else n.body
               assert ast.unparse(body[0]) == "guard()", n.name
+          import json
+          settings = Path("okavango_enhancements/okavango_enhancements/doctype/customer_duplicate_scan_settings")
+          meta = json.loads((settings / "customer_duplicate_scan_settings.json").read_text())
+          assert meta["issingle"] == 1 and meta["track_changes"] == 1
+          assert meta["fields"][0]["default"] == "0"
+          assert meta["permissions"] == [{"role": "System Manager", "read": 1, "write": 1}]
+          controller = ast.parse((settings / "customer_duplicate_scan_settings.py").read_text())
+          validate = next(n for n in ast.walk(controller) if isinstance(n, ast.FunctionDef) and n.name == "validate")
+          exec(compile(ast.Module(body=[validate], type_ignores=[]), str(settings), "exec"), ns)
+          for user in ("Administrator", "zulukombe@gmail.com", "other@example.com", "Guest"):
+              f.session.user = user
+              try:
+                  ns["validate"](None)
+                  allowed = True
+              except Denied:
+                  allowed = False
+              assert allowed == (user in ("Administrator", "zulukombe@gmail.com"))
+          assert "frappe.conf" not in ast.unparse(guard)
           print(f"{count} guard cases and {len(endpoints)} endpoint guards passed")
           PY
       - name: Frontend authorization matrix
