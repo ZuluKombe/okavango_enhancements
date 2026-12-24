@@ -6,8 +6,25 @@ READ_ALL = {s.APPROVER, s.STORES, s.FINANCE, s.CANCELLER}
 COST_ROLES = {s.FINANCE, s.CANCELLER}
 
 
+def cross_company_monitor(user):
+    if not user or user in ("Guest", "Administrator"):
+        return False
+    if not {"System Manager", s.CONFIG, s.FINANCE}.issubset(set(frappe.get_roles(user))):
+        return False
+    if frappe.db.get_single_value("Internal Material Request Settings", "allow_cross_company_imr_monitoring") not in (1, "1", True):
+        return False
+    if not frappe.db.get_value("User", user, "enabled"):
+        return False
+    rows = frappe.get_all("Employee", filters={
+        "user_id": user, "status": "Active"
+    }, fields=["company", "department"], limit_page_length=2)
+    return len(rows) == 1 and rows[0].company == "Okavango Catering Limited" and bool(rows[0].department)
+
+
 def scope(user):
     if user == "Administrator":
+        return "all"
+    if cross_company_monitor(user):
         return "all"
     if not user or user == "Guest" or not s.employee_for(user, required=False):
         return "none"
@@ -34,6 +51,8 @@ def has_permission(doc, user=None, permission_type=None, **kwargs):
     if ptype in ("share", "delete", "amend", "import"):
         return False
     if doc.company and doc.company != s.COMPANY:
+        return False
+    if cross_company_monitor(user) and ptype not in ("read", "select", "print", "export", "report"):
         return False
     if doc.is_new() and ptype == "create":
         return None if access != "none" and s.REQUESTER in roles else False
