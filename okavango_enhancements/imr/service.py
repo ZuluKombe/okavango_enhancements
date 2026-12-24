@@ -194,14 +194,34 @@ def account_mapping(purpose, department):
 def validate_stock(lines):
     required = defaultdict(float)
     for r in lines:
-        if r.allow_negative_stock:
-            frappe.throw(f"Negative stock is enabled for {r.item_code}. IMR posting is blocked.")
         required[(r.item_code, r.warehouse)] += r.stock_qty
     for (item, warehouse), qty in sorted(required.items()):
-        # Native Stock Entry is the final availability/locking authority.
-        actual = flt(frappe.db.get_value("Bin", {"item_code": item, "warehouse": warehouse}, "actual_qty"))
-        if actual + TOLERANCE < qty:
+        # Lock the native Bin until the enclosing approval transaction completes.
+        rows = frappe.db.sql(
+            "SELECT actual_qty FROM `tabBin` WHERE item_code=%s AND warehouse=%s FOR UPDATE",
+            (item, warehouse), as_dict=True)
+        actual = flt(rows[0].actual_qty) if len(rows) == 1 else 0
+        if actual < qty:
             frappe.throw(f"Insufficient stock for {item}. Required {qty:g}; available {actual:g}.")
+
+
+def validate_nonnegative_posted_stock(entry, lines):
+    # Item-level negative-stock permission must never bypass IMR's own guard.
+    for item, warehouse in sorted({(r.item_code, r.warehouse) for r in lines}):
+        rows = frappe.db.sql(
+            "SELECT actual_qty FROM `tabBin` WHERE item_code=%s AND warehouse=%s FOR UPDATE",
+            (item, warehouse), as_dict=True)
+        if len(rows) != 1 or flt(rows[0].actual_qty) < 0:
+            frappe.throw(f"IMR would leave negative or unverifiable stock for {item} in {warehouse}.")
+    rows = frappe.db.sql(
+        "SELECT item_code, warehouse, qty_after_transaction FROM `tabStock Ledger Entry` "
+        "WHERE voucher_type='Stock Entry' AND voucher_no=%s AND is_cancelled=0 FOR UPDATE",
+        (entry.name,), as_dict=True)
+    expected = {(r.item_code, r.warehouse) for r in lines}
+    if {(r.item_code, r.warehouse) for r in rows} != expected or any(
+        flt(r.qty_after_transaction) < 0 for r in rows
+    ):
+        frappe.throw("IMR stock ledger is missing or would contain negative stock.")
 
 
 def validate_batch_settings(lines):
@@ -305,6 +325,7 @@ def create_stock_entry(request):
         if entry.get(REFERENCE) != request.name or entry.stock_entry_type != STOCK_ENTRY_TYPE:
             frappe.throw("IMR Stock Entry traceability was changed.")
         validate_posted(entry, lines, mapping)
+        validate_nonnegative_posted_stock(entry, lines)
     return entry
 
 
