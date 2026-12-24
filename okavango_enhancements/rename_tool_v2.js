@@ -15,10 +15,13 @@
 frappe.ui.form.on("Rename Tool", {
     refresh(frm) {
         frm.trigger("setup_customer_duplicate_scan");
+        frm.trigger("okavango_background_setup");
     },
 
     select_doctype(frm) {
         frm.trigger("setup_customer_duplicate_scan");
+        if (frm.doc.select_doctype === "Customer") frm.trigger("okavango_background_setup");
+        else if (frm.__okavango_customer_mode) frm.reload_doc();
     },
 
     setup_customer_duplicate_scan(frm) {
@@ -988,21 +991,6 @@ frappe.ui.form.on("Rename Tool", {
         dialog.show();
 
         apply_filters();
-    }
-});
-
-
-// Customer-only compatibility backport. Other DocTypes retain native behavior.
-frappe.ui.form.on("Rename Tool", {
-    refresh(frm) {
-        frm.trigger("okavango_background_setup");
-    },
-    select_doctype(frm) {
-        if (frm.doc.select_doctype === "Customer") {
-            frm.trigger("okavango_background_setup");
-        } else if (frm.__okavango_customer_mode) {
-            frm.reload_doc();
-        }
     },
     okavango_background_setup(frm) {
         if (frm.doc.select_doctype !== "Customer" ||
