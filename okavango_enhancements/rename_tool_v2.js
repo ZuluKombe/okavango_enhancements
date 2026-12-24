@@ -15,10 +15,13 @@
 frappe.ui.form.on("Rename Tool", {
     refresh(frm) {
         frm.trigger("setup_customer_duplicate_scan");
+        frm.trigger("okavango_background_setup");
     },
 
     select_doctype(frm) {
         frm.trigger("setup_customer_duplicate_scan");
+        if (frm.doc.select_doctype === "Customer") frm.trigger("okavango_background_setup");
+        else if (frm.__okavango_customer_mode) frm.reload_doc();
     },
 
     setup_customer_duplicate_scan(frm) {
@@ -988,5 +991,63 @@ frappe.ui.form.on("Rename Tool", {
         dialog.show();
 
         apply_filters();
+    },
+    okavango_background_setup(frm) {
+        if (frm.doc.select_doctype !== "Customer" ||
+            !["Administrator", "zulukombe@gmail.com"].includes(frappe.session.user)) return;
+        frm.__okavango_customer_mode = true;
+        const wrapper = frm.get_field("rename_log").$wrapper;
+        const refresh = async () => {
+            if (cur_frm !== frm || frm.doc.select_doctype !== "Customer") return;
+            try {
+                const r = await frappe.call({
+                    method: "okavango_enhancements.rename_background.status"
+                });
+                const status = r.message.status;
+                const active = ["queued", "started", "deferred", "scheduled"].includes(status);
+                wrapper.empty().append($("<p>").append($("<strong>").text(__("Bulk Rename Jobs"))));
+                for (const state of ["queued", "started", "finished", "failed"]) {
+                    wrapper.append($("<p>").text(__(state.charAt(0).toUpperCase() + state.slice(1)) + ": " + Number(status === state)));
+                }
+                wrapper.append($("<p>").text(__("Latest customer batch status: ") + status));
+                wrapper.append($("<a>").attr("href", "/app/rq-job?queue=long").text(__("View background jobs")));
+                frm.page.btn_primary.prop("disabled", active || frm.__okavango_scheduling);
+            } catch (e) {
+                wrapper.text(__("Unable to verify job status. Do not retry until verified."));
+                frm.page.btn_primary.prop("disabled", true);
+            }
+        };
+        frm.page.set_primary_action(__("Rename"), () => {
+            if (frm.__okavango_scheduling || !frm.doc.file_to_rename) {
+                frappe.msgprint(__("Attach a CSV file first."));
+                return;
+            }
+            frappe.confirm(__("Schedule this customer merge batch? Verify completion before another upload."), async () => {
+                frm.__okavango_scheduling = true;
+                frm.page.btn_primary.prop("disabled", true);
+                try {
+                    const r = await frappe.call({
+                        method: "okavango_enhancements.rename_background.schedule",
+                        type: "POST",
+                        args: {file_to_rename: frm.doc.file_to_rename},
+                        freeze: true,
+                        freeze_message: __("Scheduling background merge...")
+                    });
+                    frappe.msgprint(__("Scheduled {0} rows. This is not confirmation of completion.", [r.message.rows]));
+                } finally {
+                    frm.__okavango_scheduling = false;
+                    await refresh();
+                }
+            });
+        });
+        clearInterval(frm.__okavango_rename_timer);
+        frm.__okavango_rename_timer = setInterval(() => {
+            if (cur_frm !== frm || frm.doc.select_doctype !== "Customer") {
+                clearInterval(frm.__okavango_rename_timer);
+                return;
+            }
+            refresh();
+        }, 5000);
+        refresh();
     }
 });

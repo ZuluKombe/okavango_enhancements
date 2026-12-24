@@ -1,0 +1,46 @@
+name: Rename Background Compatibility
+on: [push, pull_request]
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: node --check okavango_enhancements/rename_tool_v2.js
+      - run: python -m py_compile okavango_enhancements/rename_background.py
+      - run: |
+          python - <<'PY'
+          import sys, types, importlib.util
+          from unittest.mock import MagicMock
+          f = MagicMock()
+          f.whitelist.side_effect = lambda *a, **k: lambda fn: fn
+          f.throw.side_effect = ValueError
+          f.PermissionError = PermissionError
+          f.session.user = "Administrator"
+          f.db.get_single_value.return_value = 1
+          f.db.exists.return_value = True
+          sys.modules["frappe"] = f
+          for name in ["frappe.model.rename_doc", "frappe.utils.background_jobs", "frappe.utils.csvutils"]:
+              sys.modules[name] = MagicMock()
+          spec = importlib.util.spec_from_file_location("background", "okavango_enhancements/rename_background.py")
+          m = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(m)
+          m.authorize()
+          m.validate_rows([["A", "B", "1"]])
+          for rows in [[], [["A","A","1"]], [["A","B","0"]], [["A","B","1"],["A","C","1"]], [["A","B","1"],["B","C","1"]], [["A","B","1"]]*501]:
+              try:
+                  m.validate_rows(rows)
+              except ValueError:
+                  pass
+              else:
+                  raise AssertionError(rows)
+          for user, enabled in [("Guest",1),("Administrator",0),("Administrator","0")]:
+              f.session.user = user
+              f.db.get_single_value.return_value = enabled
+              try:
+                  m.authorize()
+              except ValueError:
+                  pass
+              else:
+                  raise AssertionError((user,enabled))
+          print("Authorization and row validation smoke tests passed")
+          PY
