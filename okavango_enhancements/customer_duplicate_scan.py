@@ -1,8 +1,8 @@
 
 # OKAVANGO ENHANCEMENTS
-# Native Rename Tool V2.5.1
+# Native Rename Tool V2.5.2
 # Customer Duplicate Detection and Inspection
-# Deployment Scope: Staging and explicitly enabled sites
+# Deployment Scope: Sites enabled through application settings
 
 import csv
 import io
@@ -134,7 +134,7 @@ def customer_phones(customer):
 
 
 def guard():
-    """Restrict access to designated ERP administrators on staging or explicitly enabled sites."""
+    """Restrict access to designated ERP administrators on explicitly enabled sites."""
 
     if frappe.session.user not in ("Administrator", "zulukombe@gmail.com"):
         frappe.throw(
@@ -142,10 +142,7 @@ def guard():
             frappe.PermissionError,
         )
 
-    if (
-        frappe.local.site != "okavango-staging.fsn.frappe.cloud"
-        and frappe.conf.get("enable_customer_duplicate_scan") not in (1, "1", True)
-    ):
+    if frappe.db.get_single_value("Customer Duplicate Scan Settings", "enabled") not in (1, "1", True):
         frappe.throw(
             "Duplicate scanning is not enabled on this site."
         )
@@ -359,7 +356,7 @@ def scan():
         })
 
     return {
-        "version": "2.5.1",
+        "version": "2.5.2",
 
         "total_customers": len(customers),
 
@@ -519,7 +516,7 @@ def inspect_group(phone):
         })
 
     return {
-        "version": "2.5.1",
+        "version": "2.5.2",
 
         "phone": phone,
 
