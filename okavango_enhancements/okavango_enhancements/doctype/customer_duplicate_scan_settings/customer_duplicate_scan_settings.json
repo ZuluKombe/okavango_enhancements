@@ -1,0 +1,25 @@
+{
+  "doctype": "DocType",
+  "name": "Customer Duplicate Scan Settings",
+  "module": "Okavango Enhancements",
+  "issingle": 1,
+  "track_changes": 1,
+  "field_order": [
+    "enabled"
+  ],
+  "fields": [
+    {
+      "fieldname": "enabled",
+      "label": "Enable Customer Duplicate Scanner",
+      "fieldtype": "Check",
+      "default": "0"
+    }
+  ],
+  "permissions": [
+    {
+      "role": "System Manager",
+      "read": 1,
+      "write": 1
+    }
+  ]
+}
