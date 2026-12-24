@@ -12,7 +12,7 @@ TIMEOUT = 14400
 def authorize():
     if frappe.session.user not in ("Administrator", "zulukombe@gmail.com"):
         frappe.throw("Not authorized", frappe.PermissionError)
-    if not frappe.db.get_single_value("Customer Duplicate Scan Settings", "enabled"):
+    if frappe.db.get_single_value("Customer Duplicate Scan Settings", "enabled") not in (1, "1", True):
         frappe.throw("Customer duplicate scanning is disabled")
     for dt in ("Rename Tool", "Customer"):
         frappe.has_permission(dt, "write", throw=True)
@@ -86,4 +86,5 @@ def run(rows):
 def status():
     authorize()
     job = get_job(JOB_ID)
-    return {"status": str(job.get_status()) if job else "none", "job_id": job.id if job else None}
+    state = job.get_status() if job else "none"
+    return {"status": getattr(state, "value", state), "job_id": job.id if job else None}
