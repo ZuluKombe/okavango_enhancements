@@ -8,7 +8,7 @@ No production switch, permission escalation, or automatic stock posting is added
 
 ## Local regression checks
 From this directory run:
-- `python check_kitchen.py` (82 standalone/mock tests)
+- `python check_kitchen.py` (88 standalone/mock tests)
 - `node check_kitchen.cjs` (client regression assertions)
 - `python -m py_compile replacement_request.py`
 
@@ -36,7 +36,9 @@ simulate restricted roles. Record evidence for each test.
    duplicates, prior replacement quantities, malformed/forged source identity,
    wrong warehouse, missing/excess/cancelled SLE, cancelled/returned invoice,
    and no-stock-posting/no-snapshot invoices all fail safely where applicable.
-   Non-stock combo parents must never be restored as stock.
+   Non-stock combo parents must never be restored as stock. Direct selected
+   rows also require exact original stock-posting evidence, checked again at
+   Stores submission; no-stock-posting or missing-ledger direct rows must fail.
 7. Confirm unrelated roles cannot create/submit requests or post a linked Repack;
    verify permitted company scope and direct API rejection. Check split row
    tampering and Stock Entry changes cannot bypass saved request validation.
