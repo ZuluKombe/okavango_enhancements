@@ -149,6 +149,57 @@ def check_packed_evidence(inv, selected, sources, *, verify_saved=False, lock=Fa
                     "Saved packed allocation exceeds the original component quantity.")
 
 
+
+def check_direct_evidence(inv, selected, sources, *, verify_saved=False, lock=False):
+    """A restoration requires actual original stock deduction, also for direct items."""
+    direct = [r for r in selected if not r.get("bundle_parent_row")]
+    if not direct:
+        return
+    require(cint(inv.get("update_stock")),
+            "Direct item replacement requires a stock-posted invoice.")
+    require(inv.docstatus == 1 and inv.company == OFL and not inv.is_return,
+            "Original invoice is no longer eligible.")
+    source = {r.name: r for r in sources}
+    expected = {}
+    allocated = Counter()
+    for r in direct:
+        src = source.get(r.invoice_row)
+        require(src and not src.get("bundle_parent_row"),
+                "Original direct invoice row changed. Reload the request.")
+        key = (src.name, src.item_code, src.warehouse)
+        expected[key] = flt(src.stock_qty)
+        if verify_saved:
+            require(r.item_code == r.original_item == src.item_code
+                    and r.warehouse == src.warehouse
+                    and r.original_stock_uom == src.stock_uom
+                    and r.uom == src.uom and flt(r.qty, 9) == flt(src.qty, 9)
+                    and flt(r.original_stock_qty, 9) == flt(flt(r.replace_qty) * flt(src.conversion_factor), 9) > 0,
+                    "Saved direct replacement no longer matches the submitted invoice.")
+            allocated[key] += flt(r.original_stock_qty)
+            require(flt(allocated[key], 9) <= flt(expected[key], 9),
+                    "Saved direct allocation exceeds the original quantity.")
+    actual = Counter()
+    detail_ids = {key[0] for key in expected}
+    entries = frappe.db.sql("""
+        SELECT voucher_detail_no, item_code, warehouse, actual_qty
+        FROM `tabStock Ledger Entry`
+        WHERE voucher_type='Sales Invoice' AND voucher_no=%s
+          AND company=%s AND is_cancelled=0
+    """ + (" FOR UPDATE" if lock or verify_saved else ""), (inv.name, inv.company), as_dict=True)
+    for entry in entries:
+        if entry.voucher_detail_no not in detail_ids:
+            continue
+        key = (entry.voucher_detail_no, entry.item_code, entry.warehouse)
+        require(key in expected, "Direct stock ledger detail does not match the invoice row.")
+        qty = flt(entry.actual_qty)
+        require(isfinite(qty) and qty < 0, "Ambiguous original direct stock movement.")
+        actual[key] += -qty
+    for key, qty in expected.items():
+        require(isfinite(qty) and flt(actual[key], 9) == flt(qty, 9) > 0,
+                f"Original direct stock deduction cannot be verified for {key[1]} in {key[2]}.")
+
+
+
 @frappe.whitelist()
 def invoice_lines(sales_invoice):
     require(frappe.has_permission(REQUEST, "create"), "Kitchen request access required.")
@@ -213,6 +264,7 @@ def validate_lines(rows, inv, *, lock=False):
         chosen.append(row)
     require(chosen, "Select at least one item to replace.")
     check_packed_evidence(inv, chosen, sources, lock=lock)
+    check_direct_evidence(inv, chosen, sources, lock=lock)
     require(not {r.item_code for r in chosen}.intersection(r.replacement_item for r in chosen),
             "An item cannot be both consumed and produced in the same Repack.")
 
@@ -510,10 +562,11 @@ def guard_repack(doc, method=None):
     require(frappe.db.get_value("Sales Invoice", req.sales_invoice, "docstatus", for_update=True) == 1,
             "Invoice is no longer submitted.")
     check_delivery(req.sales_invoice)
-    if any(r.replace_item and r.get("bundle_parent_row") for r in req.items):
-        invoice = frappe.get_doc("Sales Invoice", req.sales_invoice, for_update=True)
-        check_packed_evidence(invoice, [r for r in req.items if r.replace_item],
-                              source_rows(invoice), verify_saved=True)
+    invoice = frappe.get_doc("Sales Invoice", req.sales_invoice, for_update=True)
+    selected = [r for r in req.items if r.replace_item]
+    sources = source_rows(invoice)
+    check_packed_evidence(invoice, selected, sources, verify_saved=True)
+    check_direct_evidence(invoice, selected, sources, verify_saved=True)
     require(doc.get_doc_before_save() and doc.get_doc_before_save().get(DIRECTION) == doc.get(DIRECTION),
             "Save the corrected Kitchen draft and review it before posting.")
     reconcile_pairs(doc, req, verify_only=True)
