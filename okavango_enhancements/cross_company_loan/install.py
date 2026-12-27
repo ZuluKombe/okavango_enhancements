@@ -19,8 +19,21 @@ FIELDS = {
 
 def seed_fields():
     # Do not touch native payment mode mappings, loan product accounts or source scripts.
-    if frappe.db.exists("DocType", "Loan Disbursement"):
-        create_custom_fields(FIELDS, update=False)
+    if not frappe.db.exists("DocType", "Loan Disbursement"):
+        return
+    # Explicitly restore the standard settings DocType if model sync missed it.
+    # Do not reload an existing DocType or reset its permissions/settings.
+    if not frappe.db.exists("DocType", SETTINGS):
+        frappe.reload_doc("okavango_enhancements", "doctype",
+                          "cross_company_loan_settings", force=True)
+        frappe.clear_cache(doctype=SETTINGS)
+    if not frappe.db.exists("DocType", SETTINGS):
+        frappe.throw("Cross Company Loan Settings did not install; migration must stop.")
+    meta = frappe.get_meta(SETTINGS)
+    if not meta.issingle or any(not meta.has_field(field) for field in
+                               ("enabled", "due_to_account", "due_from_account", "prepare_resolver")):
+        frappe.throw("Cross Company Loan Settings schema is incomplete; migration must stop.")
+    create_custom_fields(FIELDS, update=False)
 
 
 def wrap_legacy_resolver(source):
