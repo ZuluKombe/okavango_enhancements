@@ -79,6 +79,26 @@ require("../../../public/js/kitchen_repack.js");
     root.replace_item=0;
     buttons["Split Replacement"]();
     assert.match(message,/Tick Replace/);
+    // V16: same bundle parent, different packed row identities must stay independent.
+    split.doc.items = [
+        {name:"packed-a",doctype:"Line",idx:1,invoice_row:"PACK-A",bundle_parent_row:"SI-LINE",
+         bundle_item:"Combo (line 1)",item_code:"A",qty:10,replace_item:1,replace_qty:10},
+        {name:"packed-b",doctype:"Line",idx:2,invoice_row:"PACK-B",bundle_parent_row:"SI-LINE",
+         bundle_item:"Combo (line 1)",item_code:"B",qty:5,replace_item:1,replace_qty:5}
+    ];
+    allocate("packed-a",4);
+    const allocatedRow=split.doc.items[2];
+    assert.equal(allocatedRow.invoice_row,"PACK-A");
+    assert.equal(allocatedRow.bundle_parent_row,"SI-LINE");
+    assert.equal(allocatedRow.bundle_item,"Combo (line 1)");
+    assert.equal(split.doc.items[1].replace_qty,5);
+    global.locals={Line:{"packed-a":split.doc.items[0]}};
+    split.doc.items[0].replace_item=0;
+    handlers["Replacement Request Line"].replace_item(split,"Line","packed-a");
+    split.doc.items[0].replace_item=1;
+    handlers["Replacement Request Line"].replace_item(split,"Line","packed-a");
+    assert.equal(split.doc.items[0].replace_qty,6);
+    console.log("V16 packed identity, bundle context and independent component allocation passed");
     const submittedButtons=[];
     handlers["Replacement Request"].refresh({doc:{docstatus:1},fields_dict:{items:{grid:{}}},add_custom_button:n=>submittedButtons.push(n)});
     assert.equal(submittedButtons.length,0);
