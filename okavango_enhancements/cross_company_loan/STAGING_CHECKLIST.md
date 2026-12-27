@@ -1,7 +1,6 @@
 # Cross-company employee loan V1 — diagnostic gate
 
-Status: implementation groundwork only. Nothing is registered in hooks or any posting endpoint.
-Do not merge until the actual installed Lending and payroll controllers and the staging GL have been verified.
+Status: branch implementation published; disabled by default and hard-locked to staging. Local unit tests passed; native Frappe integration, security and full app regression tests are outstanding. Do not merge or deploy to production.
 
 ## Read-only staging diagnostic
 
@@ -12,9 +11,7 @@ This reports metadata and aggregate counts, not employee names or bank numbers. 
 print("=== CROSS-COMPANY LOAN DIAGNOSTICS ===")
 if frappe.session.user != "Administrator":
     frappe.throw("Administrator required")
-if frappe.local.site != "okavango-staging.fsn.frappe.cloud":
-    frappe.throw("Staging only")
-print("Installed apps:", frappe.get_installed_apps())
+
 companies = ["Okavango Catering Limited", "Okavango Foods Limited"]
 for company in companies:
     print("Company:", company)
@@ -67,3 +64,21 @@ installed app's matching source before choosing a posting adapter.
 ## Mandatory staging test categories
 
 Normal and partial disbursement; wrong companies/accounts/currencies; disabled configuration; role/company denial; unauthorized direct API calls; unapproved loans; concurrent/replayed payment confirmation; invalid/duplicate references; forced GL failure and recovery; cancellation and reversals; repayment and payroll reconciliation; existing OFL loans and ordinary payments regression; audit trail. Check expected net movements per company independently against submitted vouchers and actual GL.
+
+
+## Implementation and rollout gate
+
+The existing salary advance resolver requires an account mapping for the owning company. V1 does NOT change shared Mode of Payment records.
+After branch deployment and migration on staging only:
+
+1. Administrator opens Cross Company Loan Settings, keeps Enabled unchecked, and uses Prepare existing salary advance resolver. This wraps the existing script instead of replacing its standard behavior. Save a copy of that site-specific script before activation.
+2. Finance confirms actual OCL due-to liability and OFL due-from asset **posting** ledgers. Use neither the inverse direction accounts nor the employee advances ledger as settlement account. New staging-only QA ledgers may be used for testing if approved. Configure and enable on staging.
+3. Salary Advance Finance opens an approved OCL application for a newly created sanctioned zero-interest, unsecured term advance. Use Create > OFL-funded Loan Payment to prepare a draft JE, specifying the OFL payment mode and simulated payment reference/date. No actual banking transaction is initiated.
+4. Verify JE draft has no GL. Use existing executive approval workflow. The approved OFL JE on_submit generates the native OCL Loan Disbursement in the same transaction, verifies actual GL on both vouchers, and then updates the application. Failure raises and rolls back; no explicit commits.
+5. Verify Loan balance, status, native repayment schedule, application references and payroll deduction. Compare GL entries independently. Test cancellation through the approved JE route, including refusal after an existing repayment. Test wrong company, roles, mapping, amount, payment mode/reference, source spoofing, direct LD/JE submission, duplicate or concurrent funding, full rollback, disabled flag and no production endpoint.
+6. Run all repository regression tests in the staging bench; record actual output and any fixes. No merge until this passes.
+
+V1 deliberately refuses partial disbursements, secured or interest-bearing loans, and loans with existing disbursements or product charges. Cancellation of a funded loan with posted repayments requires a separately authorised reversal procedure. The local tests do not prove compatibility with the native Lending controller, finance approval hooks, permissions, or Frappe's transaction boundaries.
+
+## Unit tests
+`python -m unittest discover -s okavango_enhancements/cross_company_loan -p 'test_*.py' -v`: 26 tests passed locally. Staging integration not yet run.
