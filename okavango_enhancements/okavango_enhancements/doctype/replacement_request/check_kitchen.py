@@ -42,10 +42,11 @@ class Kitchen(unittest.TestCase):
         self.inv = Row(items=[Row(name=str(i), item_name=c, item_code=c, qty=25, stock_qty=25,
             conversion_factor=1, stock_uom="Nos", uom="Nos", warehouse="Pastry - OFL")
             for i,c in enumerate(["FG-PAS-265","FG-PAS-259","FG-PAS-255"])])
+        self.inv.update(dict(name="SI", company=rr.OFL, docstatus=1, is_return=0, update_stock=1))
         self.rows = [Row(invoice_row=str(i), replace_item=int(i<2), replace_qty=25 if i<2 else 0,
                          replacement_item=c, replacement_qty=25 if i<2 else 0)
                      for i,c in enumerate(["FG-PAS-260","FG-PAS-268",None])]
-        f.db = Row(sql=Mock(side_effect=lambda q,*a,**k: [("Ordered",)] if "custom_order_status" in q else ([Row(actual_qty=10000, valuation_rate=3, stock_value=30000)] if "tabBin" in q else [])), exists=Mock(return_value=False),
+        f.db = Row(sql=Mock(side_effect=lambda q,*a,**k: self.direct_ledger() if "tabStock Ledger Entry" in q else ([("Ordered",)] if "custom_order_status" in q else ([Row(actual_qty=10000, valuation_rate=3, stock_value=30000)] if "tabBin" in q else []))), exists=Mock(return_value=False),
             get_value=lambda dt,*a,**kw: {"UOM":1,"Stock Entry Type":"Repack","Sales Invoice":1,"Bin":3}[dt])
         f.get_cached_doc = lambda dt,c: Row(stock_uom="Nos", disabled=0, has_variants=0,
             is_stock_item=1,item_name=c,description=c, cost_center="CC",stock_adjustment_account="GL")
@@ -57,9 +58,43 @@ class Kitchen(unittest.TestCase):
                        db_set=Mock(),owner="Kitchen",submitted_by="Kitchen",reason="Test",repack_entry="SE")
         self.d = Row(docstatus=0,items=[],insert=Mock(),name="SE",is_new=lambda:False,
                      get_doc_before_save=lambda:None,work_order=None,from_bom=0)
-        f.get_doc = lambda *a,**kw:self.req
+        f.get_doc = lambda dt,*a,**kw:self.inv if dt == "Sales Invoice" else self.req
         f.new_doc = lambda dt:self.d
         rr.validate_lines(self.rows,self.inv)
+
+    def direct_ledger(self):
+        return [Row(voucher_detail_no=r.name, item_code=r.item_code, warehouse=r.warehouse,
+                    actual_qty=-r.stock_qty) for r in self.inv.items]
+
+    def test_direct_missing_stock_posting(self):
+        self.inv.update_stock=0
+        self.assertRaisesRegex(ValueError,"stock-posted invoice",rr.validate_lines,self.rows,self.inv)
+
+    def test_direct_missing_ledger(self):
+        self.direct_ledger=lambda:[]
+        self.assertRaisesRegex(ValueError,"direct stock deduction",rr.validate_lines,self.rows,self.inv)
+
+    def test_direct_wrong_ledger_quantity(self):
+        ledger=self.direct_ledger()
+        ledger[0].actual_qty=-24
+        self.direct_ledger=lambda:ledger
+        self.assertRaisesRegex(ValueError,"direct stock deduction",rr.validate_lines,self.rows,self.inv)
+
+    def test_direct_wrong_ledger_warehouse(self):
+        ledger=self.direct_ledger()
+        ledger[0].warehouse="Wrong"
+        self.direct_ledger=lambda:ledger
+        self.assertRaisesRegex(ValueError,"detail does not match",rr.validate_lines,self.rows,self.inv)
+
+    def test_direct_positive_ledger(self):
+        ledger=self.direct_ledger()
+        ledger[0].actual_qty=25
+        self.direct_ledger=lambda:ledger
+        self.assertRaisesRegex(ValueError,"Ambiguous original direct",rr.validate_lines,self.rows,self.inv)
+
+    def test_direct_post_revalidates_original(self):
+        self.inv.update_stock=0
+        self.assertRaisesRegex(ValueError,"stock-posted invoice",self.post,rr.REVERSE)
 
     def price(self, rates=(3, 4)):
         d = self.d
@@ -237,6 +272,8 @@ class Kitchen(unittest.TestCase):
         self.assertRaisesRegex(ValueError, "already cover", rr.check_previous, self.req)
     def history(self, rows=(), status="Ordered", link=None):
         def query(sql, *args, **kwargs):
+            if "tabStock Ledger Entry" in sql:
+                return self.direct_ledger()
             if "tabBin" in sql:
                 return [Row(actual_qty=10000, valuation_rate=3, stock_value=30000)]
             if "custom_order_status" in sql:
@@ -352,6 +389,8 @@ class Kitchen(unittest.TestCase):
         self.req.items = self.rows[:1]
         line = self.req.items[0]
         line.item_code, line.original_stock_qty, line.original_stock_uom = "FG-BUT-087", 5, "Kg"
+        line.update(dict(original_item="FG-BUT-087", qty=5, replace_qty=5, uom="Kg"))
+        self.inv.items[0].update(dict(item_code="FG-BUT-087", qty=5, stock_qty=5, stock_uom="Kg", uom="Kg"))
         line.replacement_item, line.replacement_qty, line.replacement_uom = "FG-BUT-162", 40, "Nos"
         warehouses = {"FG-BUT-087":"Cold Room - OFL", "FG-BUT-162":"Pastry - OFL"}
         item_lookup = f.get_cached_doc
@@ -473,6 +512,8 @@ class Kitchen(unittest.TestCase):
 
 
 class Bundle(unittest.TestCase):
+    direct_ledger = Kitchen.direct_ledger
+
     def setUp(self):
         Kitchen.setUp(self)
         self.inv.name = "SI-BUNDLE-TEST"
@@ -601,6 +642,7 @@ class Bundle(unittest.TestCase):
                                uom="Nos",stock_uom="Nos",conversion_factor=1,warehouse="Pastry - OFL")]
         self.inv.packed_items.append(self.component("P3","A",10,parent="1"))
         self.entries.append(self.ledger("1","A",-10))
+        self.entries.append(self.ledger("2","DIRECT",-2))
         self.rows=self.requests()
         self.rows[2].update(dict(replace_item=1,replace_qty=4,replacement_item="C",replacement_qty=4))
         self.rows[3].update(dict(replace_item=1,replace_qty=2,replacement_item="D",replacement_qty=2))
