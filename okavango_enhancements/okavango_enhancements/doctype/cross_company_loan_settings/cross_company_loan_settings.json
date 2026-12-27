@@ -1,0 +1,13 @@
+{
+ "doctype": "DocType", "name": "Cross Company Loan Settings", "module": "Okavango Enhancements",
+ "issingle": 1, "track_changes": 1, "engine": "InnoDB",
+ "field_order": ["enabled", "due_to_account", "due_from_account", "prepare_resolver"],
+ "fields": [
+  {"fieldname": "enabled", "fieldtype": "Check", "label": "Enable staging OCL to OFL loan funding", "default": "0"},
+  {"fieldname": "due_to_account", "fieldtype": "Link", "options": "Account", "label": "OCL Due to OFL (Liability)"},
+  {"fieldname": "due_from_account", "fieldtype": "Link", "options": "Account", "label": "OFL Due from OCL (Asset)"},
+  {"fieldname":"prepare_resolver","label":"Prepare existing salary advance resolver","fieldtype":"Button"}
+ ],
+ "permissions": [{"role": "System Manager", "read": 1, "write": 1}],
+ "sort_field": "modified", "sort_order": "DESC"
+}
