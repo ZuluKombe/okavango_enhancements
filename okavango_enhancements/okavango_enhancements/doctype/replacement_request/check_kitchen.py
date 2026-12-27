@@ -30,6 +30,7 @@ def number(x, p=None):
 if __name__ == "__main__":
     f = sys.modules["frappe"] = ModuleType("frappe")
     f.throw = fail
+    f._dict = Row
     f.whitelist = lambda: lambda fn: fn
     sys.modules["frappe.model.document"] = NS(Document=Row)
     sys.modules["frappe.utils"] = NS(cint=lambda x:int(x or 0), flt=number)
@@ -469,6 +470,221 @@ class Kitchen(unittest.TestCase):
         self.assertRaises(ValueError,rr.create_repack,self.req)
         self.assertIsNone(f.flags.kitchen_repack_insert)
         self.req.db_set.assert_not_called()
+
+
+class Bundle(unittest.TestCase):
+    def setUp(self):
+        Kitchen.setUp(self)
+        self.inv.name = "SI-BUNDLE-TEST"
+        self.inv.company = rr.OFL
+        self.inv.docstatus = 1
+        self.inv.is_return = 0
+        self.inv.update_stock = 1
+        self.inv.check_permission = Mock()
+        self.inv.items[0].item_code = "COMBO"
+        self.inv.items[0].qty = 2
+        self.inv.items[0].idx = 1
+        self.inv.items = self.inv.items[:1]
+        self.inv.packed_items = [self.component("P1", "A", 20),
+                                 self.component("P2", "B", 10)]
+        self.entries = [self.ledger("0", "A", -20), self.ledger("0", "B", -10)]
+        self.previous = []
+        self.rows = self.requests()
+        self.req.items = self.rows
+        default = f.db.sql.side_effect
+        def query(sql, *args, **kwargs):
+            if "tabStock Ledger Entry" in sql:
+                return self.entries
+            if "tabReplacement Request" in sql:
+                return self.previous
+            return default(sql, *args, **kwargs)
+        f.db.sql.side_effect = query
+        f.get_doc = lambda dt, *args, **kwargs: self.inv if dt == "Sales Invoice" else self.req
+        f.has_permission = lambda *args: True
+
+    def component(self, name, code, qty, parent="0", warehouse="Pastry - OFL", uom="Nos"):
+        return Row(name=name, parent_detail_docname=parent, item_code=code,
+                   item_name=code, qty=qty, warehouse=warehouse, uom=uom)
+
+    def ledger(self, detail, code, qty, warehouse="Pastry - OFL"):
+        return Row(voucher_detail_no=detail, item_code=code, actual_qty=qty, warehouse=warehouse)
+
+    def requests(self):
+        rows = [Row(invoice_row=r.name, replace_item=0, replace_qty=0,
+                    replacement_item=None, replacement_qty=0) for r in rr.source_rows(self.inv)]
+        rows[0].update(dict(replace_item=1, replace_qty=5, replacement_item="B", replacement_qty=5))
+        return rows
+
+    def validate(self):
+        rr.validate_lines(self.rows, self.inv)
+
+    def test_bundle_expansion_quantity_and_parent(self):
+        result = rr.invoice_lines(self.inv.name)
+        self.assertEqual([(r["invoice_row"], r["qty"], r["bundle_parent_row"]) for r in result],
+                         [("P1",20,"0"),("P2",10,"0")])
+        self.assertEqual(result[0]["bundle_item"],"COMBO (line 1)")
+        self.inv.check_permission.assert_called_once_with("read")
+
+    def test_partial_component_restore_and_consume(self):
+        self.validate()
+        rr.create_repack(self.req)
+        self.assertEqual([(r.item_code, r.qty, bool(r.t_warehouse)) for r in self.d.items],
+                         [("A",5,True),("B",5,False)])
+        self.d.insert.assert_called_once()
+        self.assertIn("component P1", self.d.remarks)
+
+    def test_split_component(self):
+        self.rows[0].replace_qty=5
+        self.rows.append(Row(invoice_row="P1",replace_item=1,replace_qty=7,
+                             replacement_item="C",replacement_qty=7))
+        self.validate()
+        rr.create_repack(self.req)
+        self.assertEqual([(r.item_code,r.qty) for r in self.d.items],[("A",12),("B",5),("C",7)])
+
+    def test_split_overallocation(self):
+        self.rows.append(Row(invoice_row="P1",replace_item=1,replace_qty=16,
+                             replacement_item="C",replacement_qty=16))
+        self.assertRaisesRegex(ValueError,"Combined replacement",self.validate)
+
+    def test_packed_reference_can_be_ledger_detail(self):
+        self.entries[0].voucher_detail_no="P1"
+        self.validate()
+
+    def test_missing_stock_evidence(self):
+        self.entries=[]
+        self.assertRaisesRegex(ValueError,"deduction cannot be verified",self.validate)
+
+    def test_short_or_excess_stock_evidence(self):
+        for qty in (-19,-21):
+            self.entries[0].actual_qty=qty
+            self.assertRaisesRegex(ValueError,"deduction cannot be verified",self.validate)
+
+    def test_positive_movement_is_ambiguous(self):
+        self.entries.append(self.ledger("0","A",1))
+        self.assertRaisesRegex(ValueError,"Ambiguous",self.validate)
+
+    def test_wrong_warehouse_does_not_prove_stock(self):
+        self.entries[0].warehouse="Another Warehouse"
+        self.assertRaisesRegex(ValueError,"deduction cannot be verified",self.validate)
+
+    def test_wrong_item_for_packed_detail_rejected(self):
+        self.entries[0].voucher_detail_no="P1"
+        self.entries[0].item_code="WRONG"
+        self.assertRaisesRegex(ValueError,"does not match",self.validate)
+
+    def test_unposted_invoice_blocked(self):
+        self.inv.update_stock=0
+        self.assertRaisesRegex(ValueError,"stock-posted",self.validate)
+
+    def test_forged_parent_metadata_is_overwritten(self):
+        self.rows[0].bundle_parent_row="FORGED"
+        self.rows[0].item_code="WRONG"
+        self.rows[0].qty=999
+        self.validate()
+        self.assertEqual((self.rows[0].bundle_parent_row,self.rows[0].item_code,self.rows[0].qty),("0","A",20))
+
+    def test_forged_packed_identity_rejected(self):
+        self.rows[0].invoice_row="OTHER-INVOICE"
+        self.assertRaisesRegex(ValueError,"Invoice rows changed",self.validate)
+
+    def test_orphan_component_rejected(self):
+        self.inv.packed_items[0].parent_detail_docname="MISSING"
+        self.assertRaisesRegex(ValueError,"Invalid packed component identity",self.validate)
+
+    def test_duplicate_packed_identity_rejected(self):
+        self.inv.packed_items[1].name="P1"
+        self.assertRaisesRegex(ValueError,"Invalid packed component identity",self.validate)
+
+    def test_multiple_combos_and_direct_dispatch(self):
+        self.inv.items += [Row(name="1",item_code="COMBO",idx=2),
+                           Row(name="2",item_code="DIRECT",item_name="Direct item",qty=2,stock_qty=2,
+                               uom="Nos",stock_uom="Nos",conversion_factor=1,warehouse="Pastry - OFL")]
+        self.inv.packed_items.append(self.component("P3","A",10,parent="1"))
+        self.entries.append(self.ledger("1","A",-10))
+        self.rows=self.requests()
+        self.rows[2].update(dict(replace_item=1,replace_qty=4,replacement_item="C",replacement_qty=4))
+        self.rows[3].update(dict(replace_item=1,replace_qty=2,replacement_item="D",replacement_qty=2))
+        self.validate()
+        self.req.items=self.rows
+        rr.create_repack(self.req)
+        self.assertEqual([(r.item_code,r.qty) for r in self.d.items],
+                         [("A",5),("B",5),("A",4),("C",4),("DIRECT",2),("D",2)])
+        self.assertNotEqual(self.rows[0].bundle_item,self.rows[2].bundle_item)
+
+    def test_duplicate_code_same_parent_group_cap(self):
+        self.inv.packed_items.append(self.component("P3","A",3))
+        self.entries[0].actual_qty=-23
+        self.rows=self.requests()
+        self.rows[2].update(dict(replace_item=1,replace_qty=3,replacement_item="C",replacement_qty=3))
+        self.validate()
+        self.entries[0].actual_qty=-20
+        self.assertRaisesRegex(ValueError,"deduction cannot be verified",self.validate)
+
+    def test_prior_allocation_is_component_specific(self):
+        self.validate()
+        self.previous=[Row(name="OLD",invoice_row="P1",replace_qty=16,
+                           replacement_item="C",replacement_qty=16)]
+        self.assertRaisesRegex(ValueError,"already cover",rr.check_previous,self.req)
+        self.previous[0].invoice_row="P2"
+        rr.check_previous(self.req)
+
+    def test_legacy_parent_request_blocks_component(self):
+        self.validate()
+        self.previous=[Row(name="OLD",invoice_row="0",replace_qty=1,
+                           replacement_item="C",replacement_qty=1)]
+        self.assertRaisesRegex(ValueError,"previous request covers",rr.check_previous,self.req)
+
+    def test_repack_posting_checks_original_movement_again(self):
+        self.validate()
+        rr.create_repack(self.req)
+        self.d.get_doc_before_save=lambda:self.d
+        for r in self.d.items:
+            r.is_scrap_item=0
+        rr.guard_repack(self.d,"before_submit")
+        self.entries=[]
+        self.assertRaisesRegex(ValueError,"deduction cannot be verified",rr.guard_repack,self.d,"before_submit")
+
+    def test_saved_component_tampering_detected(self):
+        self.validate()
+        self.rows[0].original_stock_qty=6
+        self.assertRaisesRegex(ValueError,"Saved packed",rr.check_packed_evidence,self.inv,
+                               self.rows[:1],rr.source_rows(self.inv),verify_saved=True)
+
+    def test_ineligible_company_and_role(self):
+        f.has_permission=lambda *args: False
+        self.assertRaisesRegex(ValueError,"Kitchen request access",rr.invoice_lines,self.inv.name)
+        f.has_permission=lambda *args: True
+        self.inv.company="OTHER"
+        self.assertRaisesRegex(ValueError,"submitted OFL",rr.invoice_lines,self.inv.name)
+
+    def test_missing_snapshot_nonstock_parent(self):
+        self.inv.packed_items=[]
+        self.rows=self.requests()
+        f.get_cached_doc=lambda dt,code:Row(is_stock_item=0 if code=="COMBO" else 1,
+            stock_uom="Nos", disabled=0,has_variants=0)
+        self.assertRaisesRegex(ValueError,"no eligible packed snapshot",self.validate)
+
+    def test_nonstock_uom_rejected(self):
+        self.inv.packed_items[0].uom="Box"
+        self.assertRaisesRegex(ValueError,"UOM",self.validate)
+
+    def test_ambiguous_packed_conversion_rejected(self):
+        self.inv.packed_items[0].conversion_factor=2
+        self.assertRaisesRegex(ValueError,"unit conversion",self.validate)
+
+    def test_serial_or_batch_component_rejected(self):
+        default=f.get_cached_doc
+        def item(dt, code):
+            doc=default(dt,code)
+            doc.has_batch_no=int(code=="A")
+            return doc
+        f.get_cached_doc=item
+        self.assertRaisesRegex(ValueError,"Serialized or batched",self.validate)
+
+    def test_submission_lock_on_ledger(self):
+        rr.validate_lines(self.rows,self.inv,lock=True)
+        calls=[c for c in f.db.sql.call_args_list if "tabStock Ledger Entry" in c.args[0]]
+        self.assertIn("FOR UPDATE",calls[-1].args[0])
 
 
 if __name__ == "__main__":
