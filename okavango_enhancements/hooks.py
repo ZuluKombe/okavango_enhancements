@@ -664,6 +664,8 @@ for _event, _fn in {
 
 after_sync = _imr_extend_hook(globals().get("after_sync"), _ccl + ".install.seed_fields")
 after_migrate = _imr_extend_hook(globals().get("after_migrate"), _ccl + ".install.seed_fields")
+after_migrate = _imr_extend_hook(globals().get("after_migrate"),
+    "okavango_enhancements.finance_gl_approval.desk_settings.seed")
 _ccl_js = doctype_js.get("Loan Application", [])
 doctype_js["Loan Application"] = ([_ccl_js] if isinstance(_ccl_js, str) else list(_ccl_js)) + [
     "public/js/cross_company_loan.js"
