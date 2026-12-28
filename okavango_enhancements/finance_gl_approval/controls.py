@@ -14,6 +14,7 @@ import json
 import frappe
 from frappe import _
 from frappe.utils import cint, flt, now_datetime, get_datetime
+from . import desk_settings
 
 FEATURE_FLAG = "okavango_finance_gl_approval_enabled"
 SITE_KEY = "okavango_finance_gl_approval_authorized_site"
@@ -47,16 +48,24 @@ SNAPSHOT_EXCLUDE = {
 }
 
 
-def _enabled():
+def _legacy_enabled():
     return cint(frappe.conf.get(FEATURE_FLAG, 0)) == 1
 
 
+def _enabled():
+    return _legacy_enabled() or desk_settings.active()
+
+
 def _require_site():
+    if not _legacy_enabled() and desk_settings.active():
+        return
     if frappe.conf.get(SITE_KEY) != frappe.local.site:
         frappe.throw(_("GL approval configuration is not authorised for this site."), frappe.PermissionError)
 
 
 def _approver_users():
+    if not _legacy_enabled() and desk_settings.active():
+        return set(desk_settings.APPROVERS)
     users = frappe.conf.get(USERS_KEY) or []
     if isinstance(users, str):
         try:
