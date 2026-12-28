@@ -76,6 +76,38 @@ def lock_loan(name):
         frappe.throw("Loan not found.")
 
 
+def resolve_approved_product(loan, app):
+    """Resolve the exact approved product, including legacy salary advances.
+
+    Older salary advances leave both native Link fields empty and store the
+    product name on the submitted application. Do not backfill historical
+    records or accept a conflicting native/custom selection.
+    """
+    loan_product = loan.get("loan_product")
+    application_product = app.get("loan_product")
+    custom_product = app.get("custom_loan_product_name")
+    legacy = not loan_product or not application_product
+    if legacy and not custom_product:
+        frappe.throw("Approved salary advance has no verified loan product mapping.")
+    name = application_product or custom_product
+    if not name or any(value and value != name for value in
+                       (loan_product, application_product, custom_product)):
+        frappe.throw("Native and approved custom loan products disagree.")
+    product = frappe.get_doc("Loan Product", name)
+    if (product.name != name or product.company != OWNER or product.disabled
+            or product.loan_account != loan.loan_account or product.get("loan_charges")
+            or Decimal(str(product.rate_of_interest or 0)) != 0):
+        frappe.throw("Loan product configuration is unsupported or inconsistent.")
+    if legacy and (not loan.get("payment_account")
+                   or product.get("payment_account") != loan.get("payment_account")
+                   or amount(app.get("loan_amount")) != amount(loan.loan_amount)
+                   or cint(app.get("is_term_loan")) != cint(loan.is_term_loan)
+                   or cint(app.get("is_secured_loan")) != cint(loan.is_secured_loan)
+                   or amount(app.get("rate_of_interest")) != amount(loan.rate_of_interest)):
+        frappe.throw("Legacy product or approved loan terms do not match the sanctioned loan.")
+    return product
+
+
 def loan_and_application(name):
     loan = frappe.get_doc("Loan", name)
     if (loan.company != OWNER or loan.applicant_type != "Employee" or loan.docstatus != 1
@@ -86,15 +118,12 @@ def loan_and_application(name):
     app = frappe.get_doc("Loan Application", loan.loan_application)
     if (app.docstatus != 1 or app.workflow_state != "Approved" or app.company != OWNER
             or app.applicant_type != "Employee" or app.applicant != loan.applicant
-            or app.loan_product != loan.loan_product or app.custom_created_loan != loan.name
+            or app.custom_created_loan != loan.name
             or app.custom_payment_status != "Ready for Payment" or app.custom_disbursement_reference):
         frappe.throw("Application is not the linked approved advance ready for payment.")
     if frappe.db.get_value("Employee", loan.applicant, "company") != OWNER:
         frappe.throw("Employee belongs to a different company.")
-    product = frappe.get_doc("Loan Product", loan.loan_product)
-    if (product.company != OWNER or product.disabled or product.loan_account != loan.loan_account
-            or product.get("loan_charges") or Decimal(str(product.rate_of_interest or 0)) != 0):
-        frappe.throw("Loan product configuration is unsupported or inconsistent.")
+    resolve_approved_product(loan, app)
     return loan, app
 
 
@@ -121,6 +150,27 @@ def expected(loan, mode, s):
             due_from=due_from, bank=ledger(bank_for_mode(mode)))
     except ValueError as exc:
         frappe.throw(str(exc))
+
+
+@frappe.whitelist(methods=["GET"])
+def staging_readiness(loan_name, mode_of_payment):
+    """Read-only deployment smoke test; never posts, locks or changes a record."""
+    if frappe.session.user != "Administrator" or frappe.local.site != SITE:
+        deny("Administrator on staging required.")
+    s = require_config()
+    loan, app = loan_and_application(loan_name)
+    product = resolve_approved_product(loan, app)
+    moves = expected(loan, mode_of_payment, s)
+    return {
+        "version": "1.0.2",
+        "product": product.name,
+        "legacy_product_mapping": not bool(loan.get("loan_product") and app.get("loan_product")),
+        "active_funding_journal_exists": bool(existing_funding(loan.name)),
+        "submitted_disbursement_exists": bool(frappe.db.exists("Loan Disbursement", {
+            "against_loan": loan.name, "docstatus": 1})),
+        "expected_gl": [{"company": row.company, "account": row.account,
+                         "debit": str(row.debit), "credit": str(row.credit)} for row in moves],
+    }
 
 
 def existing_funding(loan, exclude=None):
@@ -273,7 +323,10 @@ def on_funding_submit(doc, method=None):
         frappe.throw("Funding journal already has a loan disbursement.")
     ld = frappe.get_doc({"doctype": "Loan Disbursement", "against_loan": loan.name,
         "company": OWNER, "applicant_type": "Employee", "applicant": loan.applicant,
-        "loan_product": loan.loan_product, "is_term_loan": loan.is_term_loan,
+        # Native Lending fetches this field from the Loan. Legacy loans have
+        # no native product link; the exact approved custom product was
+        # validated above. Keep the optional native link faithful to its source.
+        "loan_product": loan.get("loan_product"), "is_term_loan": loan.is_term_loan,
         "posting_date": doc.posting_date, "disbursement_date": doc.posting_date,
         "loan_account": loan.loan_account, "disbursement_account": s.due_to_account,
         "custom_mode_of_payment": doc.mode_of_payment, "reference_number": doc.cheque_no,
@@ -310,7 +363,8 @@ def guard_disbursement(doc, method=None):
         if (journal.docstatus != 1 or journal.workflow_state != "Approved"
                 or journal.get(JE_LOAN) != loan.name or journal.get(JE_DUE_TO) != s.due_to_account
                 or doc.company != OWNER or doc.applicant != loan.applicant
-                or doc.applicant_type != "Employee" or doc.loan_product != loan.loan_product
+                or doc.applicant_type != "Employee"
+                or (doc.get("loan_product") or "") != (loan.get("loan_product") or "")
                 or doc.loan_account != loan.loan_account or doc.disbursement_account != s.due_to_account
                 or doc.get("bank_account") or doc.get("mode_of_payment") or doc.get("withhold_security_deposit")
                 or doc.get("loan_disbursement_charges") or doc.get("loan_partner")
@@ -345,7 +399,7 @@ def direct_update_guard(doc, method=None):
                      "cheque_date", "posting_date", "docstatus", "workflow_state")
     else:
         protected = (LD_JE, "company", "against_loan", "applicant", "applicant_type",
-                     "loan_account", "disbursement_account", "disbursed_amount", "docstatus")
+                     "loan_product", "loan_account", "disbursement_account", "disbursed_amount", "docstatus")
     stored = frappe.db.get_value(doc.doctype, doc.name, list(protected), as_dict=True) or {}
     if not (stored.get(field) or doc.get(field)):
         return
