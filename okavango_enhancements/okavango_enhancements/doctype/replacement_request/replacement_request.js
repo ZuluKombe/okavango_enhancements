@@ -78,6 +78,11 @@
         }
     });
     frappe.ui.form.on("Replacement Request Line", {
+        replacement_item(frm, cdt, cdn) {
+            // The server resolves the canonical stock UOM on save; do not fetch
+            // Item fields in the browser or require broader Item permissions.
+            return frappe.model.set_value(cdt, cdn, "replacement_uom", "");
+        },
         replace_item(frm, cdt, cdn) {
             const row = locals[cdt][cdn];
             const selected = Number(row.replace_item);
