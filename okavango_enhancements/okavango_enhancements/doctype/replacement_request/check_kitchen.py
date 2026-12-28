@@ -66,6 +66,16 @@ class Kitchen(unittest.TestCase):
         return [Row(voucher_detail_no=r.name, item_code=r.item_code, warehouse=r.warehouse,
                     actual_qty=-r.stock_qty) for r in self.inv.items]
 
+    def test_replacement_uom_derived_without_client_value(self):
+        self.rows[0].replacement_uom = None
+        rr.validate_lines(self.rows, self.inv)
+        self.assertEqual(self.rows[0].replacement_uom, "Nos")
+
+    def test_replacement_uom_overwrites_forged_client_value(self):
+        self.rows[0].replacement_uom = "Forged UOM"
+        rr.validate_lines(self.rows, self.inv)
+        self.assertEqual(self.rows[0].replacement_uom, "Nos")
+
     def test_direct_missing_stock_posting(self):
         self.inv.update_stock=0
         self.assertRaisesRegex(ValueError,"stock-posted invoice",rr.validate_lines,self.rows,self.inv)
