@@ -1,0 +1,21 @@
+{
+  "doctype": "DocType",
+  "name": "Okavango GL Approval Settings",
+  "module": "Okavango Enhancements",
+  "issingle": 1,
+  "engine": "InnoDB",
+  "track_changes": 1,
+  "field_order": ["enabled"],
+  "fields": [
+    {
+      "fieldname": "enabled",
+      "fieldtype": "Check",
+      "label": "Activate existing executive GL controls on staging",
+      "default": "0",
+      "description": "Applies to existing Journal Entry and Payment Entry controls on staging. Retains the named CEO and COO policy, role checks, audit fields and separation of duties. Cannot be disabled from Desk once activated. Existing site configuration takes precedence."
+    }
+  ],
+  "permissions": [{"role": "System Manager", "read": 1, "write": 1}],
+  "sort_field": "modified",
+  "sort_order": "DESC"
+}
