@@ -349,10 +349,55 @@ class ControlsTest(unittest.TestCase):
         with self.assertRaises(Rejected):
             controls.require_matching_rows(doc, self.moves)
 
+    def test_approval_delegates_to_central_policy(self):
+        doc = Doc(doctype="Journal Entry", owner="finance")
+        gl = Mock()
+        with patch.object(controls, "require_gl_policy", return_value=gl):
+            controls.require_executive(doc)
+            gl._require_approver.assert_called_once_with(doc)
+            gl.before_cancel.assert_not_called()
+
+    def test_admin_approval_rejection_is_not_bypassed(self):
+        self.f.session.user = "Administrator"
+        gl = Mock()
+        gl._require_approver.side_effect = Rejected("named COO or CEO")
+        with patch.object(controls, "require_gl_policy", return_value=gl):
+            with self.assertRaisesRegex(Rejected, "named COO or CEO"):
+                controls.require_executive(Doc())
+            gl.before_cancel.assert_not_called()
+
+    def test_cancellation_delegates_exact_workflow_policy(self):
+        gl = Mock()
+        doc = Doc(doctype="Journal Entry", workflow_state="Cancelled")
+        with patch.object(controls, "require_gl_policy", return_value=gl):
+            controls.require_funding_cancellation(doc)
+            gl.before_cancel.assert_called_once_with(doc)
+            gl._require_approver.assert_not_called()
+
+    def test_cancellation_rejection_precedes_reversal(self):
+        gl = Mock()
+        gl.before_cancel.side_effect = Rejected("invalid workflow action")
+        with patch.object(controls, "require_gl_policy", return_value=gl):
+            with self.assertRaisesRegex(Rejected, "invalid workflow action"):
+                controls.before_funding_cancel(Doc(custom_cross_company_loan="loan"))
+        self.f.db.sql.assert_not_called()
+        self.f.db.set_value.assert_not_called()
+
+    def test_disabled_central_policy_blocks_both_actions(self):
+        mod = types.ModuleType("okavango_enhancements.finance_gl_approval")
+        mod.controls = Mock()
+        mod.controls._enabled.return_value = False
+        with patch.dict(sys.modules, {mod.__name__: mod}):
+            for action in (controls.require_executive, controls.require_funding_cancellation):
+                with self.assertRaisesRegex(Rejected, "disabled"):
+                    action(Doc())
+        mod.controls._require_approver.assert_not_called()
+        mod.controls.before_cancel.assert_not_called()
+
     def test_no_cancel_with_repayment(self):
         self.f.db.exists.return_value = True
         self.f.db.sql.return_value = [("loan",)]
-        with patch.object(controls, "require_executive"), self.assertRaises(Rejected):
+        with patch.object(controls, "require_funding_cancellation"), self.assertRaises(Rejected):
             controls.before_funding_cancel(Doc(custom_cross_company_loan="loan"))
 
     def test_ordinary_journal_submit_cancel_untouched(self):
