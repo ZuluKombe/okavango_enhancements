@@ -7,6 +7,9 @@ const esc = value => frappe.utils.escape_html(
 frappe.ui.form.on("Internal Material Request", {
 
     setup(frm) {
+        frm.set_query("employee", () => ({
+            filters: {company: "Okavango Foods Limited", status: "Active"}
+        }));
         frm.set_query("request_purpose", () => ({
             query: IMR_API + ".get_available_request_purposes"
         }));
@@ -35,10 +38,12 @@ frappe.ui.form.on("Internal Material Request", {
         });
 
         if (frm.is_new()) {
+            const selected = frm.doc.employee || null;
             frappe.call({
                 method: IMR_API + ".get_request_context",
+                args: {employee_name: selected},
                 callback: r => {
-                    if (r.message && frm.is_new()) {
+                    if (r.message && frm.is_new() && (frm.doc.employee || null) === selected) {
                         frm.set_value(r.message);
                     }
                 }
@@ -47,7 +52,9 @@ frappe.ui.form.on("Internal Material Request", {
 
         if (
             frm.doc.docstatus === 0 &&
-            frm.doc.workflow_state === "Draft"
+            frm.doc.workflow_state === "Draft" &&
+            (frm.doc.requested_by === frappe.session.user ||
+                (frappe.session.user === "Administrator" && frm.doc.created_by === "Administrator"))
         ) {
             (frm.doc.items || [])
                 .filter(r => r.item_code)
@@ -55,9 +62,29 @@ frappe.ui.form.on("Internal Material Request", {
         }
     },
 
+    employee(frm) {
+        if (!frm.is_new() || frappe.session.user !== "Administrator") return;
+        const selected = frm.doc.employee || null;
+        frappe.call({
+            method: IMR_API + ".get_request_context",
+            args: {employee_name: selected},
+            callback: r => {
+                if (!r.message || !frm.is_new() || (frm.doc.employee || null) !== selected) return;
+                const data = {...r.message};
+                delete data.employee;
+                frm.set_value(data);
+                (frm.doc.items || []).filter(row => row.item_code)
+                    .forEach(row => load_imr_item(frm, row, false));
+            }
+        });
+    },
+
     refresh(frm) {
         const roles = frappe.user_roles;
         const user = frappe.session.user;
+
+        frm.set_df_property("employee", "read_only",
+            !(frm.is_new() && user === "Administrator"));
 
         const pending =
             frm.doc.workflow_state === "Pending Approval";
@@ -71,7 +98,8 @@ frappe.ui.form.on("Internal Material Request", {
             (
                 frm.doc.docstatus === 0 &&
                 frm.doc.workflow_state === "Draft" &&
-                frm.doc.requested_by === user
+                (frm.doc.requested_by === user ||
+                    (user === "Administrator" && frm.doc.created_by === user))
             );
 
         [
@@ -93,9 +121,9 @@ frappe.ui.form.on("Internal Material Request", {
             "rejection_reason",
             "read_only",
             !(
-                pending &&
+                pending && user !== "Administrator" &&
                 roles.includes("IMR Approver") &&
-                frm.doc.requested_by !== user
+                frm.doc.requested_by !== user && frm.doc.created_by !== user
             )
         );
 
@@ -112,7 +140,7 @@ frappe.ui.form.on("Internal Material Request", {
 
         if (!approved) return;
 
-        if (roles.includes("IMR Stores Officer")) {
+        if (user !== "Administrator" && roles.includes("IMR Stores Officer")) {
 
             frm.add_custom_button(
                 __("Picking List"),
@@ -263,7 +291,7 @@ function load_imr_item(frm, row, reset) {
     frappe.call({
         method: IMR_API + ".get_item_defaults",
         args: {
-            item_code: code
+            item_code: code, employee_name: frm.doc.employee || null
         },
         callback: r => {
 

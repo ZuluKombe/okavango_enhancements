@@ -6,6 +6,7 @@
   "field_order": [
     "enabled",
     "enable_ocl_imr",
+    "allow_administrator_request_creation",
     "allow_cross_company_imr_monitoring",
     "prohibited_accounts",
     "approval_reminder_hours",
@@ -30,6 +31,13 @@
       "fieldtype": "Check",
       "default": "0",
       "description": "Independent OCL activation; enable only after approved OCL account mappings, warehouse defaults and staging acceptance."
+    },
+    {
+      "fieldname": "allow_administrator_request_creation",
+      "label": "Allow Administrator to Create on Behalf of OFL Employee",
+      "fieldtype": "Check",
+      "default": "0",
+      "description": "Only Administrator can enable or use this option. Employee identity and normal approval controls remain mandatory."
     },
     {
       "fieldname": "allow_cross_company_imr_monitoring",

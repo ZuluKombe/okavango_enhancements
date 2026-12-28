@@ -593,5 +593,187 @@ class TestOCLMultiCompany(unittest.TestCase):
         self.assertEqual(n.users_with_role(self.s.APPROVER, self.s.COMPANY), {"ofl"})
 
 
+class TestAdministratorDelegation(unittest.TestCase):
+    get_value = TestProductionReadiness.get_value
+    setUp = TestProductionReadiness.setUp
+    def delegate_fixture(self):
+        self.f.session.user = "Administrator"
+        self.f.db.get_single_value.return_value = 1
+        self.f.db.get_value.side_effect = lambda dt, name, field, **kw: {
+            ("User", "Administrator", "enabled"): 1,
+            ("Employee", "EMP-1", "user_id"): "requester",
+            ("User", "requester", "enabled"): 1,
+            ("Department", "HR", "company"): self.s.COMPANY,
+        }.get((dt, name, field))
+        self.f.get_all.return_value = [Row(name="EMP-1", employee_name="Real User", department="HR", company=self.s.COMPANY)]
+        self.f.get_roles.return_value = [self.s.REQUESTER]
+
+    def test_admin_context_delegation(self):
+        self.delegate_fixture()
+        api = module(HERE / "api.py", frappe=self.f, s=self.s)
+        self.assertIsNone(api.get_request_context()["employee"])
+        self.assertEqual(api.get_request_context("EMP-1")["requested_by"], "requester")
+
+    def test_admin_flag_disabled(self):
+        self.delegate_fixture()
+        self.f.db.get_single_value.return_value = 0
+        with self.assertRaises(PermissionDenied):
+            self.s.delegated_employee("EMP-1")
+
+    def test_admin_no_employee_selected(self):
+        self.delegate_fixture()
+        with self.assertRaises(ValidationError):
+            self.s.delegated_employee(None)
+
+    def test_admin_ambiguous_employee(self):
+        self.delegate_fixture()
+        self.f.get_all.return_value *= 2
+        with self.assertRaises(PermissionDenied):
+            self.s.delegated_employee("EMP-1")
+
+    def test_admin_no_eligible_ofl_employee(self):
+        self.delegate_fixture()
+        self.f.get_all.return_value = []
+        with self.assertRaises(PermissionDenied):
+            self.s.delegated_employee("EMP-1")
+
+    def test_admin_department_wrong_company(self):
+        self.delegate_fixture()
+        old = self.f.db.get_value.side_effect
+        self.f.db.get_value.side_effect = lambda dt, name, field, **kw: "OCL" if dt == "Department" else old(dt, name, field, **kw)
+        with self.assertRaises(PermissionDenied):
+            self.s.delegated_employee("EMP-1")
+
+    def test_admin_target_without_role(self):
+        self.delegate_fixture()
+        self.f.get_roles.return_value = []
+        with self.assertRaises(PermissionDenied):
+            self.s.delegated_employee("EMP-1")
+
+    def test_admin_cannot_change_existing_non_delegated_draft(self):
+        self.delegate_fixture()
+        with self.assertRaises(PermissionDenied):
+            self.s.draft_requester("EMP-1", "requester", "requester")
+
+    def test_admin_can_edit_own_delegated_draft(self):
+        self.delegate_fixture()
+        self.assertEqual(self.s.draft_requester("EMP-1", "requester", "Administrator")[1], "requester")
+
+    def test_admin_cannot_change_represented_requester(self):
+        self.delegate_fixture()
+        with self.assertRaises(PermissionDenied):
+            self.s.draft_requester("EMP-1", "different-user", "Administrator")
+
+    def test_nonadmin_cannot_delegate(self):
+        self.delegate_fixture()
+        self.f.session.user = "requester"
+        with self.assertRaises(PermissionDenied):
+            self.s.delegated_employee("EMP-1")
+
+    def test_regular_requester_cannot_spoof_employee(self):
+        employee, user = self.s.draft_requester("forged-employee")
+        self.assertEqual((employee.name, user), ("EMP-1", "requester"))
+
+    def test_delegation_does_not_grant_approval(self):
+        self.delegate_fixture()
+        self.f.get_roles.return_value = [self.s.REQUESTER, self.s.APPROVER]
+        self.f.get_all.return_value = []
+        with self.assertRaises(PermissionDenied):
+            self.s.require_role(self.s.APPROVER)
+
+    def test_admin_controller_audit_identity(self):
+        self.delegate_fixture()
+        class Document:
+            def set(self, field, value):
+                setattr(self, field, value)
+        controller = module(CONTROLLER / "internal_material_request.py", frappe=self.f,
+                            s=self.s, Document=Document, nowdate=lambda: "2026-12-28")
+        doc = controller.InternalMaterialRequest()
+        doc.employee = "EMP-1"
+        doc.created_by = "forged"
+        doc.owner = "forged"
+        doc.initialize_request()
+        self.assertEqual((doc.owner, doc.requested_by, doc.created_by, doc.company),
+                         ("requester", "requester", "Administrator", self.s.COMPANY))
+        self.assertIn("created_by", controller.PROTECTED)
+
+    def test_admin_item_defaults_uses_represented_user(self):
+        self.delegate_fixture()
+        item = Row(name="ITEM", item_name="Item", stock_uom="Nos", uoms=[])
+        self.f.get_doc.return_value = item
+        self.f.has_permission.return_value = False
+        item.is_stock_item = 1
+        # Inject a mock item validator to check argument forwarding.
+        self.s.eligible_item = Mock(return_value=item)
+        api = module(HERE / "api.py", frappe=self.f, s=self.s)
+        api.get_item_defaults("ITEM", "EMP-1")
+        self.s.eligible_item.assert_called_once_with("ITEM", "requester")
+
+
+
+class TestCombinedIMR(unittest.TestCase):
+    setUp = TestOCLMultiCompany.setUp
+    get_all = TestOCLMultiCompany.get_all
+    get_value = TestOCLMultiCompany.get_value
+    doc = TestOCLMultiCompany.doc
+    def test_admin_flag_independent_of_ocl_flag(self):
+        self.f.session.user = "Administrator"
+        self.f.db.get_single_value.side_effect = lambda dt, field: int(field == "allow_administrator_request_creation")
+        self.assertIsNone(self.p.has_permission(self.doc(self.s.COMPANY, new=True), "Administrator", "create"))
+        self.assertIs(self.p.has_permission(self.doc(self.s.OCL, new=True), "Administrator", "create"), False)
+        self.assertIs(self.p.has_permission(self.doc(self.s.OCL, new=True), "ocl", "create"), False)
+
+    def test_ocl_flag_does_not_enable_admin_delegation(self):
+        self.f.session.user = "Administrator"
+        self.assertTrue(self.s.ocl_enabled())
+        self.assertFalse(self.s.administrator_delegation_enabled())
+        self.assertIs(self.p.has_permission(self.doc(self.s.COMPANY, new=True), "Administrator", "create"), False)
+
+    def test_admin_cannot_delegate_to_valid_ocl_employee(self):
+        self.f.session.user = "Administrator"
+        self.f.db.get_single_value.side_effect = lambda dt, field: 1
+        get_value = self.f.db.get_value.side_effect
+        self.f.db.get_value.side_effect = lambda dt, name, field, **kw: (
+            "ocl" if (dt, name, field) == ("Employee", "OCL-EMP", "user_id")
+            else get_value(dt, name, field, **kw))
+        with self.assertRaises(PermissionDenied):
+            self.s.delegated_employee("OCL-EMP")
+
+    def test_ocl_requester_context_ignores_ofl_employee_argument(self):
+        a = module(HERE / "api.py", frappe=self.f, s=self.s)
+        ctx = a.get_request_context("OFL-EMP")
+        self.assertEqual((ctx["company"], ctx["employee"], ctx["requested_by"]),
+                         (self.s.OCL, "OCL-EMP", "ocl"))
+
+    def test_ocl_disabled_blocks_item_defaults_even_with_admin_flag(self):
+        self.f.db.get_single_value.side_effect = lambda dt, field: int(field == "allow_administrator_request_creation")
+        a = module(HERE / "api.py", frappe=self.f, s=self.s)
+        with self.assertRaises(PermissionDenied):
+            a.get_item_defaults("ITEM", "OFL-EMP")
+
+    def test_ocl_controller_audit_company(self):
+        class Document:
+            def set(self, field, value):
+                setattr(self, field, value)
+        c = module(CONTROLLER / "internal_material_request.py", frappe=self.f,
+                   s=self.s, Document=Document, nowdate=lambda: "2026-12-28")
+        doc = c.InternalMaterialRequest()
+        doc.company = self.s.COMPANY
+        doc.employee = "OFL-EMP"
+        doc.created_by = "Administrator"
+        doc.initialize_request()
+        self.assertEqual((doc.company, doc.employee, doc.owner, doc.requested_by, doc.created_by),
+                         (self.s.OCL, "OCL-EMP", "ocl", "ocl", "ocl"))
+
+    def test_actual_creator_cannot_approve_delegated_imr(self):
+        self.f.session.user = "Administrator"
+        self.roles["Administrator"] = [self.s.APPROVER]
+        doc = self.doc(self.s.COMPANY, "ofl")
+        doc.created_by = "Administrator"
+        doc.workflow_state = self.s.PENDING
+        self.assertIs(self.p.has_permission(doc, "Administrator", "submit"), False)
+        self.assertIs(self.p.has_permission(doc, "Administrator", "write"), False)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

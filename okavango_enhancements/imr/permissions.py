@@ -70,11 +70,11 @@ def has_permission(doc, user=None, permission_type=None, **kwargs):
     saved = None
     if not new:
         saved = frappe.db.get_value(s.IMR, doc.name,
-            ["company", "docstatus", "workflow_state", "requested_by"], as_dict=True)
+            ["company", "docstatus", "workflow_state", "requested_by", "created_by"], as_dict=True)
         if not saved or saved.company not in s.COMPANIES or doc.company != saved.company:
             return False
     employee = s.employee_for(user, required=False) if user != "Administrator" else None
-    company = saved.company if saved else (doc.company or (employee.company if employee else None))
+    company = saved.company if saved else (doc.company or (employee.company if employee else s.COMPANY if user == "Administrator" else None))
     if company not in s.COMPANIES:
         return False
     access = scope(user, company)
@@ -88,6 +88,8 @@ def has_permission(doc, user=None, permission_type=None, **kwargs):
         ):
             return False
     if new and ptype in ("create", "write"):
+        if user == "Administrator":
+            return None if company == s.COMPANY and s.administrator_delegation_enabled() else False
         return None if access != "none" and s.REQUESTER in roles and employee else False
     if access == "none" or (access == "own" and (saved.requested_by if saved else doc.requested_by) != user):
         return False
@@ -95,14 +97,16 @@ def has_permission(doc, user=None, permission_type=None, **kwargs):
         if not saved:
             return False
         if saved.docstatus == 0 and saved.workflow_state == s.DRAFT:
+            if user == "Administrator":
+                return None if company == s.COMPANY and saved.created_by == user and s.administrator_delegation_enabled() else False
             return None if s.REQUESTER in roles and saved.requested_by == user else False
         if saved.docstatus == 0 and saved.workflow_state == s.PENDING:
-            return None if s.APPROVER in roles and saved.requested_by != user else False
+            return None if s.APPROVER in roles and user not in (saved.requested_by, saved.created_by) else False
         if saved.docstatus == 1 and saved.workflow_state == s.APPROVED:
             return None if s.CANCELLER in roles else False
         return False
     if ptype == "submit":
-        return None if saved and s.APPROVER in roles and saved.requested_by != user else False
+        return None if saved and s.APPROVER in roles and user not in (saved.requested_by, saved.created_by) else False
     if ptype == "cancel":
         return None if s.CANCELLER in roles else False
     if ptype == "export":
