@@ -21,12 +21,15 @@ def cross_company_monitor(user):
     return len(rows) == 1 and rows[0].company == "Okavango Catering Limited" and bool(rows[0].department)
 
 
-def scope(user):
+def scope(user, company=None):
+    if not user or user == "Guest":
+        return "none"
     if user == "Administrator":
+        return "all" if company is None or company in s.COMPANIES else "none"
+    if (company is None or company == s.COMPANY) and cross_company_monitor(user):
         return "all"
-    if cross_company_monitor(user):
-        return "all"
-    if not user or user == "Guest" or not s.employee_for(user, required=False):
+    employee = s.employee_for(user, required=False)
+    if not employee or (company is not None and company != employee.company):
         return "none"
     roles = set(frappe.get_roles(user))
     if roles & READ_ALL:
@@ -34,34 +37,61 @@ def scope(user):
     return "own" if s.REQUESTER in roles else "none"
 
 
+def report_company(user, requested=None, own=False):
+    if not requested:
+        employee = s.employee_for(user, required=False) if user != "Administrator" else None
+        requested = (employee.company if employee and (own or not cross_company_monitor(user))
+                     else s.COMPANY)
+    if requested not in s.COMPANIES or scope(user, requested) == "none":
+        s.deny("You are not authorised for this IMR company.")
+    return requested
+
+
 def query_conditions(user=None):
     user = user or frappe.session.user
-    access = scope(user)
-    base = "`tabInternal Material Request`.company = " + frappe.db.escape(s.COMPANY)
-    return base if access == "all" else (
-        base + " AND `tabInternal Material Request`.requested_by = " + frappe.db.escape(user)
-        if access == "own" else "1=0")
+    clauses = []
+    for company in s.COMPANIES:
+        access = scope(user, company)
+        base = "`tabInternal Material Request`.company = " + frappe.db.escape(company)
+        if access == "all":
+            clauses.append(base)
+        elif access == "own":
+            clauses.append(base + " AND `tabInternal Material Request`.requested_by = " + frappe.db.escape(user))
+    return "((" + ") OR (".join(clauses) + "))" if clauses else "1=0"
 
 
 def has_permission(doc, user=None, permission_type=None, **kwargs):
     user = user or frappe.session.user
     ptype = kwargs.get("ptype") or permission_type or "read"
     roles = set(frappe.get_roles(user))
-    access = scope(user)
     if ptype in ("share", "delete", "amend", "import"):
         return False
-    if doc.company and doc.company != s.COMPANY:
+    new = doc.is_new()
+    saved = None
+    if not new:
+        saved = frappe.db.get_value(s.IMR, doc.name,
+            ["company", "docstatus", "workflow_state", "requested_by"], as_dict=True)
+        if not saved or saved.company not in s.COMPANIES or doc.company != saved.company:
+            return False
+    employee = s.employee_for(user, required=False) if user != "Administrator" else None
+    company = saved.company if saved else (doc.company or (employee.company if employee else None))
+    if company not in s.COMPANIES:
         return False
-    if cross_company_monitor(user) and ptype not in ("read", "select", "print", "export", "report"):
-        return False
-    if doc.is_new() and ptype == "create":
-        return None if access != "none" and s.REQUESTER in roles else False
-    if access == "none" or (access == "own" and doc.requested_by != user):
+    access = scope(user, company)
+    read_only = ptype in ("read", "select", "print", "export", "report")
+    # The existing OCL manager exception grants monitoring of OFL, never OFL mutations.
+    if not read_only and user != "Administrator":
+        if not employee or company != employee.company:
+            return False
+        if company == s.OCL and not s.ocl_enabled() and (
+            new or ptype == "submit" or (ptype == "write" and saved.docstatus == 0)
+        ):
+            return False
+    if new and ptype in ("create", "write"):
+        return None if access != "none" and s.REQUESTER in roles and employee else False
+    if access == "none" or (access == "own" and (saved.requested_by if saved else doc.requested_by) != user):
         return False
     if ptype == "write":
-        if doc.is_new():
-            return None if s.REQUESTER in roles else False
-        saved = frappe.db.get_value(s.IMR, doc.name, ["docstatus", "workflow_state", "requested_by"], as_dict=True)
         if not saved:
             return False
         if saved.docstatus == 0 and saved.workflow_state == s.DRAFT:
@@ -72,7 +102,7 @@ def has_permission(doc, user=None, permission_type=None, **kwargs):
             return None if s.CANCELLER in roles else False
         return False
     if ptype == "submit":
-        return None if s.APPROVER in roles and doc.requested_by != user else False
+        return None if saved and s.APPROVER in roles and saved.requested_by != user else False
     if ptype == "cancel":
         return None if s.CANCELLER in roles else False
     if ptype == "export":
@@ -89,8 +119,10 @@ def stock_query(user=None):
         return previous
     table = "`tabStock Entry`"
     predicate = f"COALESCE({table}.{s.REFERENCE}, '') = ''"
-    if scope(user) == "all" and set(frappe.get_roles(user)) & COST_ROLES:
-        predicate = f"({predicate} OR ({table}.company={frappe.db.escape(s.COMPANY)} AND EXISTS (SELECT 1 FROM `tabInternal Material Request` r WHERE r.name={table}.{s.REFERENCE} AND r.stock_entry={table}.name AND r.company={table}.company)))"
+    companies = [c for c in s.COMPANIES if scope(user, c) == "all"]
+    if companies and set(frappe.get_roles(user)) & COST_ROLES:
+        allowed = ", ".join(frappe.db.escape(c) for c in companies)
+        predicate = f"({predicate} OR ({table}.company IN ({allowed}) AND EXISTS (SELECT 1 FROM `tabInternal Material Request` r WHERE r.name={table}.{s.REFERENCE} AND r.stock_entry={table}.name AND r.company={table}.company)))"
     return f"({previous}) AND ({predicate})" if previous else predicate
 
 
@@ -107,10 +139,10 @@ def stock_permission(doc, user=None, permission_type=None, **kwargs):
     if user == "Administrator":
         return previous
     ptype = kwargs.get("ptype") or permission_type or "read"
-    if ptype not in ("read", "select", "print") or scope(user) != "all" or not (set(frappe.get_roles(user)) & COST_ROLES):
+    if ptype not in ("read", "select", "print") or scope(user, doc.company) != "all" or not (set(frappe.get_roles(user)) & COST_ROLES):
         return False
     request = frappe.db.get_value(s.IMR, ref, ["company", "stock_entry"], as_dict=True)
-    if not request or request.company != s.COMPANY or doc.company != s.COMPANY or request.stock_entry != doc.name:
+    if not request or request.company not in s.COMPANIES or doc.company != request.company or request.stock_entry != doc.name:
         return False
     return previous
 

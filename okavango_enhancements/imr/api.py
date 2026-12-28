@@ -17,7 +17,7 @@ def get_request_context():
     employee = s.require_role(s.REQUESTER)
 
     return dict(
-        company=s.COMPANY,
+        company=employee.company,
         requested_by=frappe.session.user,
         employee=employee.name,
         employee_name=employee.employee_name,
@@ -61,13 +61,20 @@ def get_available_request_purposes(
 
 @frappe.whitelist()
 def get_item_defaults(item_code):
-    s.require_role(s.REQUESTER)
+    employee = s.require_role(s.REQUESTER)
 
     item = s.eligible_item(
         item_code,
         frappe.session.user
     )
 
+    if employee.company == s.OCL:
+        defaults = [r for r in item.item_defaults if r.company == employee.company]
+        if len(defaults) != 1 or not defaults[0].default_warehouse:
+            frappe.throw("Configure an OCL default warehouse for this item.")
+        warehouse = frappe.get_doc("Warehouse", defaults[0].default_warehouse)
+        if warehouse.company != employee.company or cint(warehouse.is_group) or cint(warehouse.disabled):
+            frappe.throw("Invalid OCL default warehouse.")
     return dict(
         item_code=item.name,
         item_name=item.item_name,
@@ -95,7 +102,7 @@ def locked_approved(name):
     doc.check_permission("read")
 
     if (
-        doc.company != s.COMPANY
+        doc.company not in s.COMPANIES
         or doc.docstatus != 1
         or doc.workflow_state != s.APPROVED
     ):
@@ -112,7 +119,7 @@ def locked_approved(name):
     if (
         entry.docstatus != 1
         or entry.get(s.REFERENCE) != doc.name
-        or entry.company != s.COMPANY
+        or entry.company != doc.company
     ):
         frappe.throw(
             "Linked Stock Entry is invalid."
@@ -166,13 +173,14 @@ def picking_rows(entry):
 
 @frappe.whitelist()
 def get_picking_list(name):
-    s.require_role(s.STORES)
+    s.require_role(s.STORES, activation=False)
 
     doc = frappe.get_doc(s.IMR, name)
+    s.require_role(s.STORES, company=doc.company, activation=False)
     doc.check_permission("read")
 
     if (
-        doc.company != s.COMPANY
+        doc.company not in s.COMPANIES
         or doc.docstatus != 1
         or doc.workflow_state != s.APPROVED
     ):
@@ -186,6 +194,7 @@ def get_picking_list(name):
     if (
         entry.docstatus != 1
         or entry.get(s.REFERENCE) != doc.name
+        or entry.company != doc.company
     ):
         frappe.throw(
             "Invalid generated Stock Entry."
@@ -196,9 +205,10 @@ def get_picking_list(name):
 
 @frappe.whitelist(methods=["POST"])
 def confirm_issue(name, remarks):
-    s.require_role(s.STORES)
+    s.require_role(s.STORES, activation=False)
 
     doc, entry = locked_approved(name)
+    s.require_role(s.STORES, company=doc.company, activation=False)
 
     if doc.fulfilment_status != "Awaiting Physical Issue":
         frappe.throw(
@@ -255,9 +265,10 @@ def confirm_issue(name, remarks):
 
 @frappe.whitelist(methods=["POST"])
 def acknowledge_receipt(name, remarks=None):
-    s.require_role(s.REQUESTER)
+    s.require_role(s.REQUESTER, activation=False)
 
     doc, entry = locked_approved(name)
+    s.require_role(s.REQUESTER, company=doc.company, activation=False)
 
     if doc.requested_by != frappe.session.user:
         s.deny(

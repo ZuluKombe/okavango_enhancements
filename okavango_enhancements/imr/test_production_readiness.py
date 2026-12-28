@@ -54,7 +54,9 @@ class TestProductionReadiness(unittest.TestCase):
         self.f.session.user = "requester"
         self.f._dict = Row
         self.f.db.get_value.return_value = 1
-        self.f.get_all.return_value = [Row(name="EMP-1", department="HR")]
+        self.f.db.get_value.side_effect = self.get_value
+        self.f.db.get_single_value.return_value = 0
+        self.f.get_all.return_value = [Row(name="EMP-1", department="HR", company="Okavango Foods Limited")]
         self.f.get_roles.return_value = ["IMR Requester"]
         self.s = module(HERE / "service.py", frappe=self.f, cint=lambda v: int(v or 0),
                         flt=lambda v, precision=None: float(v or 0),
@@ -63,9 +65,17 @@ class TestProductionReadiness(unittest.TestCase):
                         replacement=Mock())
         self.f.db.escape.side_effect = lambda v: repr(v)
 
+    def get_value(self, doctype, name, field, **kwargs):
+        if doctype == "Internal Material Request":
+            return self.saved_doc
+        if doctype == "User" and field == "enabled":
+            return self.f.db.get_value.return_value if isinstance(self.f.db.get_value.return_value, int) else 1
+        return self.f.db.get_value.return_value
+
     def doc(self, user="requester", company=None):
-        return Row(name="IMR-1", requested_by=user, company=company or self.s.COMPANY,
-                   is_new=lambda: False)
+        self.saved_doc = Row(name="IMR-1", requested_by=user, company=company or self.s.COMPANY,
+                             docstatus=0, workflow_state=self.s.DRAFT, is_new=lambda: False)
+        return self.saved_doc
 
     def test_only_employee_link_ignores_user_permissions(self):
         fields = json.loads((CONTROLLER / "internal_material_request.json").read_text())["fields"]
@@ -126,7 +136,7 @@ class TestProductionReadiness(unittest.TestCase):
         self.f.db.get_single_value.side_effect = [1, 0]
         self.f.db.get_value.side_effect = [1, "Material Issue"]
         self.f.db.sql.return_value = [("EXISTING-STOCK-ENTRY",)]
-        request = Row(name="IMR-1", company=self.s.COMPANY, workflow_state=self.s.APPROVED)
+        request = Row(name="IMR-1", company=self.s.COMPANY, workflow_state=self.s.APPROVED, requested_by="other")
         with self.assertRaisesRegex(ValidationError, "already exists"):
             self.s.create_stock_entry(request)
         self.f.new_doc.assert_not_called()
@@ -191,7 +201,7 @@ class TestProductionReadiness(unittest.TestCase):
         self.f.get_single.return_value = Row(notifications_enabled=1)
         self.f.get_all.side_effect = lambda dt, **kw: (
             ["approver", "requester"] if dt == "Has Role" else
-            [Row(name="EMP-1", department="HR")])
+            [Row(name="EMP-1", department="HR", company="Okavango Foods Limited")])
         def get_value(doctype, name, field):
             if doctype == "Workflow":
                 return int(native_alert)
@@ -200,7 +210,7 @@ class TestProductionReadiness(unittest.TestCase):
             return 1
         self.f.db.get_value.side_effect = get_value
         self.f.db.exists.return_value = already_logged
-        doc = SimpleNamespace(name="IMR-1", requested_by="requester", items=[],
+        doc = SimpleNamespace(name="IMR-1", company=self.s.COMPANY, requested_by="requester", items=[],
             employee_name="Requester", department="HR", request_purpose="Staff Meetings",
             beneficiary="HR", required_date="2026-12-22", justification="Test")
         return n, doc
@@ -246,24 +256,24 @@ class TestProductionReadiness(unittest.TestCase):
         self.f.db.set_value.assert_not_called()
 
     def test_reconciliation_and_cost_reports_deny_requester(self):
-        r = module(HERE / "reports.py", frappe=self.f, s=self.s, scope=self.p.scope)
+        r = module(HERE / "reports.py", frappe=self.f, s=self.s, scope=self.p.scope, report_company=self.p.report_company)
         for name in r.COST_REPORTS:
             with self.subTest(report=name), self.assertRaises(PermissionDenied):
                 r.authorise(name)
 
     def test_reconciliation_finance_authorised(self):
         self.f.get_roles.return_value = [self.s.FINANCE]
-        r = module(HERE / "reports.py", frappe=self.f, s=self.s, scope=self.p.scope)
+        r = module(HERE / "reports.py", frappe=self.f, s=self.s, scope=self.p.scope, report_company=self.p.report_company)
         r.authorise("IMR Reconciliation Report")
 
     def test_dashboard_requester_denied(self):
-        d = module(HERE / "dashboard.py", frappe=self.f, s=self.s, scope=self.p.scope)
+        d = module(HERE / "dashboard.py", frappe=self.f, s=self.s, scope=self.p.scope, report_company=self.p.report_company)
         with self.assertRaises(PermissionDenied):
             d.get_dashboard()
         self.f.get_list.assert_not_called()
 
     def dashboard(self):
-        return module(HERE / "dashboard.py", frappe=self.f, s=self.s, scope=self.p.scope,
+        return module(HERE / "dashboard.py", frappe=self.f, s=self.s, scope=self.p.scope, report_company=self.p.report_company,
                       nowdate=lambda: "2026-12-22", get_first_day=lambda v: date(2026, 12, 1),
                       getdate=lambda v: date.fromisoformat(v) if isinstance(v, str) else v,
                       add_months=lambda d, offset: date(d.year, d.month+offset, 1),
@@ -286,7 +296,7 @@ class TestProductionReadiness(unittest.TestCase):
             approved_on=date(2026, 12, 22))]
         def get_all(doctype, **kwargs):
             if doctype == "Employee":
-                return [Row(name="EMP-1", department="HR")]
+                return [Row(name="EMP-1", department="HR", company="Okavango Foods Limited")]
             if doctype == self.s.PURPOSE_MASTER:
                 return ["Staff Meetings", "Marketing & Barter"]
             if doctype == "Stock Entry":
@@ -303,7 +313,7 @@ class TestProductionReadiness(unittest.TestCase):
         self.assertEqual(values["Marketing & Barter"], 0)
 
     def reconcile_cancelled(self, active_gl):
-        r = module(HERE / "reports.py", frappe=self.f, s=self.s, scope=self.p.scope,
+        r = module(HERE / "reports.py", frappe=self.f, s=self.s, scope=self.p.scope, report_company=self.p.report_company,
                    defaultdict=defaultdict, flt=float)
         entry = Row(name="SE-1", docstatus=2, company=self.s.COMPANY,
                     purpose="Material Issue", stock_entry_type=self.s.STOCK_ENTRY_TYPE,
@@ -313,6 +323,8 @@ class TestProductionReadiness(unittest.TestCase):
         self.f.get_doc.return_value = SimpleNamespace(items=entry["items"])
         self.f.get_single.return_value = Row(prohibited_accounts=[Row(account="Bank")])
         def get_all(doctype, **kwargs):
+            if doctype == "Employee":
+                return [Row(name="EMP-1", department="HR", company=self.s.COMPANY)]
             if doctype == "Stock Entry":
                 return [] if kwargs["filters"].get("company") else [entry]
             if doctype == "Internal Material Request Item":
@@ -322,7 +334,7 @@ class TestProductionReadiness(unittest.TestCase):
                 return active_gl
             return []
         self.f.get_all.side_effect = get_all
-        return r.reconcile([Row(name="IMR-2", docstatus=2, stock_entry="SE-1",
+        return r.reconcile([Row(name="IMR-2", company=self.s.COMPANY, docstatus=2, stock_entry="SE-1",
                                 fulfilment_status="Cancelled")], {})[1]
 
     def test_reconciliation_clean_cancellation(self):
@@ -410,6 +422,175 @@ class TestProductionReadiness(unittest.TestCase):
         with self.assertRaisesRegex(ValidationError, "submitted"):
             self.s.posted_item_costs(SimpleNamespace(docstatus=2))
         self.f.get_all.assert_not_called()
+
+
+class TestOCLMultiCompany(unittest.TestCase):
+    def setUp(self):
+        self.f = Mock()
+        self.f.whitelist = lambda **kwargs: lambda fn: fn
+        self.f.validate_and_sanitize_search_inputs = lambda fn: fn
+        self.f.throw = throw
+        self.f.PermissionError = PermissionDenied
+        self.f.ValidationError = ValidationError
+        self.f.session.user = "ocl"
+        self.f._dict = Row
+        self.s = module(HERE / "service.py", frappe=self.f, cint=lambda v: int(v or 0),
+                        flt=lambda v, precision=None: float(v or 0), math=math,
+                        defaultdict=defaultdict, contextmanager=contextmanager)
+        self.p = module(HERE / "permissions.py", frappe=self.f, s=self.s, replacement=Mock())
+        self.roles = {"ocl": [self.s.REQUESTER], "ofl": [self.s.REQUESTER],
+                      "monitor": ["System Manager", self.s.CONFIG, self.s.FINANCE, self.s.REQUESTER]}
+        self.people = {
+            "ocl": Row(name="OCL-EMP", employee_name="OCL Employee", company=self.s.OCL, department="OCL-Dept"),
+            "ofl": Row(name="OFL-EMP", employee_name="OFL Employee", company=self.s.COMPANY, department="OFL-Dept"),
+            "monitor": Row(name="OCL-ADMIN", employee_name="Monitor", company=self.s.OCL, department="OCL-Dept"),
+        }
+        self.enabled = True
+        self.monitoring = True
+        self.user_enabled = True
+        self.f.get_roles.side_effect = lambda user=None: self.roles.get(user or self.f.session.user, [])
+        self.f.get_all.side_effect = self.get_all
+        self.f.db.get_value.side_effect = self.get_value
+        self.f.db.get_single_value.side_effect = lambda dt, field: (
+            int(self.enabled) if field == "enable_ocl_imr" else int(self.monitoring)
+            if field == "allow_cross_company_imr_monitoring" else 0)
+        self.f.db.escape.side_effect = repr
+
+    def get_all(self, dt, **kwargs):
+        if dt == "Employee":
+            row = self.people.get(kwargs["filters"]["user_id"])
+            return [row] if row else []
+        return []
+
+    def get_value(self, dt, name, field, **kwargs):
+        if dt == "User":
+            return int(self.user_enabled)
+        if dt == "Department":
+            return self.s.OCL if name == "OCL-Dept" else self.s.COMPANY
+        if dt == self.s.IMR:
+            return self.saved
+        if dt == "Account":
+            return self.s.OCL if name == "OCL Prohibited" else self.s.COMPANY
+        return None
+
+    def doc(self, company, user="ocl", new=False):
+        self.saved = Row(name="IMR-TEST", company=company, requested_by=user,
+                         workflow_state=self.s.DRAFT, docstatus=0, is_new=lambda: new)
+        return self.saved
+
+    def test_independent_ocl_activation(self):
+        self.enabled = False
+        with self.assertRaisesRegex(PermissionDenied, "not enabled"):
+            self.s.require_role(self.s.REQUESTER)
+        self.f.session.user = "ofl"
+        self.assertEqual(self.s.require_role(self.s.REQUESTER).company, self.s.COMPANY)
+
+    def test_context_uses_ocl_company(self):
+        a = module(HERE / "api.py", frappe=self.f, s=self.s)
+        self.assertEqual(a.get_request_context()["company"], self.s.OCL)
+
+    def test_wrong_department_blocks_ocl(self):
+        self.people["ocl"].department = "OFL-Dept"
+        with self.assertRaises(PermissionDenied):
+            self.s.require_role(self.s.REQUESTER)
+
+    def test_disabled_ocl_user_blocked(self):
+        self.user_enabled = False
+        with self.assertRaises(PermissionDenied):
+            self.s.require_role(self.s.REQUESTER)
+
+    def test_administrator_without_employee_blocked(self):
+        self.f.session.user = "Administrator"
+        self.roles["Administrator"] = [self.s.REQUESTER]
+        with self.assertRaises(PermissionDenied):
+            self.s.require_role(self.s.REQUESTER)
+
+    def test_ocl_can_create_own_company(self):
+        self.assertIsNone(self.p.has_permission(self.doc(self.s.OCL, new=True), "ocl", "create"))
+
+    def test_ocl_cannot_create_ofl(self):
+        self.assertIs(self.p.has_permission(self.doc(self.s.COMPANY, new=True), "ocl", "create"), False)
+
+    def test_ofl_cannot_create_ocl(self):
+        self.assertIs(self.p.has_permission(self.doc(self.s.OCL, "ofl", new=True), "ofl", "create"), False)
+
+    def test_ocl_disabled_cannot_create(self):
+        self.enabled = False
+        self.assertIs(self.p.has_permission(self.doc(self.s.OCL, new=True), "ocl", "create"), False)
+
+    def test_ocl_requester_cannot_read_other_ocl_request(self):
+        self.assertIs(self.p.has_permission(self.doc(self.s.OCL, "someone"), "ocl", "read"), False)
+
+    def test_ocl_requester_query_excludes_ofl(self):
+        q = self.p.query_conditions("ocl")
+        self.assertIn(self.s.OCL, q)
+        self.assertNotIn(self.s.COMPANY, q)
+        self.assertIn("requested_by = 'ocl'", q)
+
+    def test_monitor_read_only_for_ofl_but_can_create_ocl(self):
+        self.assertIsNone(self.p.has_permission(self.doc(self.s.COMPANY, "ofl"), "monitor", "read"))
+        self.assertIs(self.p.has_permission(self.doc(self.s.COMPANY, "ofl"), "monitor", "write"), False)
+        self.assertIsNone(self.p.has_permission(self.doc(self.s.OCL, "monitor", new=True), "monitor", "create"))
+
+    def test_monitor_disabled_blocks_ofl_read(self):
+        self.monitoring = False
+        self.assertIs(self.p.has_permission(self.doc(self.s.COMPANY, "ofl"), "monitor", "read"), False)
+
+    def test_monitor_cannot_use_ofl_approval_even_with_approver_role(self):
+        self.roles["monitor"].append(self.s.APPROVER)
+        self.f.session.user = "monitor"
+        with self.assertRaises(PermissionDenied):
+            self.s.require_role(self.s.APPROVER, company=self.s.COMPANY)
+
+    def test_forced_company_in_existing_doc_rejected(self):
+        original = self.doc(self.s.COMPANY, "ofl")
+        forged = Row(original)
+        forged.company = self.s.OCL
+        self.assertIs(self.p.has_permission(forged, "ocl", "write"), False)
+
+    def test_ofl_cannot_select_ocl_report(self):
+        with self.assertRaises(PermissionDenied):
+            self.p.report_company("ofl", self.s.OCL)
+
+    def test_monitor_can_select_either_company(self):
+        self.assertEqual(self.p.report_company("monitor", self.s.COMPANY), self.s.COMPANY)
+        self.assertEqual(self.p.report_company("monitor", self.s.OCL), self.s.OCL)
+
+    def test_ocl_account_mapping_must_not_use_ofl_department(self):
+        with self.assertRaises(PermissionDenied):
+            self.s.account_mapping("Staff Meetings", "OFL-Dept", company=self.s.OCL)
+
+    def test_ocl_expense_account_cannot_be_ofl(self):
+        self.f.get_doc.return_value = Row(company=self.s.COMPANY, is_group=0, root_type="Expense")
+        with self.assertRaisesRegex(ValidationError, "invalid"):
+            self.s.validate_account("OFL Meals", "OCL CC", company=self.s.OCL)
+
+    def test_ocl_cost_centre_cannot_be_ofl(self):
+        self.f.get_doc.side_effect = [Row(company=self.s.OCL, is_group=0, root_type="Expense", name="OCL Lunch"),
+                                      Row(company=self.s.COMPANY, is_group=0)]
+        self.f.get_single.return_value = Row(prohibited_accounts=[Row(account="OCL Prohibited")])
+        with self.assertRaisesRegex(ValidationError, "cost centre"):
+            self.s.validate_account("OCL Lunch", "OFL CC", company=self.s.OCL)
+
+    def test_ocl_requires_own_prohibited_accounts(self):
+        self.f.get_doc.return_value = Row(company=self.s.OCL, is_group=0, root_type="Expense", name="OCL Lunch")
+        self.f.get_single.return_value = Row(prohibited_accounts=[Row(account="OFL Prohibited")])
+        with self.assertRaisesRegex(ValidationError, "configure prohibited"):
+            self.s.validate_account("OCL Lunch", "OCL CC", require_config=True, company=self.s.OCL)
+
+    def test_ocl_warehouse_cannot_be_ofl(self):
+        item = Row(name="ITEM", item_name="Test", disabled=0, is_stock_item=1,
+                   stock_uom="Nos", item_defaults=[Row(company=self.s.OCL, default_warehouse="OFL Warehouse")])
+        self.f.get_doc.side_effect = [item, Row(company=self.s.COMPANY, is_group=0, disabled=0)]
+        self.f.has_permission.return_value = True
+        with self.assertRaisesRegex(ValidationError, "Invalid source warehouse"):
+            self.s.item_data("ITEM", "Nos", 1, "ocl", company=self.s.OCL)
+
+    def test_ocl_notification_recipients_company_scoped(self):
+        n = module(HERE / "notifications.py", frappe=self.f, s=self.s)
+        self.f.get_all.side_effect = lambda dt, **kw: ["ocl", "ofl"] if dt == "Has Role" else self.get_all(dt, **kw)
+        self.assertEqual(n.users_with_role(self.s.APPROVER, self.s.OCL), {"ocl"})
+        self.assertEqual(n.users_with_role(self.s.APPROVER, self.s.COMPANY), {"ofl"})
 
 
 if __name__ == "__main__":

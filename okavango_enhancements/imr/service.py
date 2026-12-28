@@ -11,6 +11,8 @@ SETTINGS = "Internal Material Request Settings"
 MAPPING = "Internal Material Request Account Mapping"
 PURPOSE_MASTER = "IMR Request Purpose"
 COMPANY = "Okavango Foods Limited"
+OCL = "Okavango Catering Limited"
+COMPANIES = (COMPANY, OCL)
 STOCK_ENTRY_TYPE = "Gifts and Donations"
 REFERENCE = "custom_internal_material_request"
 PURPOSE_FIELD = "custom_internal_request_purpose"
@@ -33,23 +35,49 @@ def deny(message):
     frappe.throw(message, frappe.PermissionError)
 
 
+def ocl_enabled():
+    return bool(cint(frappe.db.get_single_value(SETTINGS, "enable_ocl_imr")))
+
+
+def require_company(company):
+    if company not in COMPANIES:
+        deny("Invalid IMR company.")
+    return company
+
+
+def require_ocl_activation(company):
+    require_company(company)
+    if company == OCL and not ocl_enabled():
+        deny("OCL Internal Material Requests are not enabled.")
+
+
 def employee_for(user, required=True):
     rows = frappe.get_all("Employee", filters={
-        "user_id": user, "company": COMPANY, "status": "Active"
-    }, fields=["name", "employee_name", "department"], limit_page_length=2)
-    if not frappe.db.get_value("User", user, "enabled") or len(rows) != 1 or not rows[0].department:
+        "user_id": user, "company": ["in", COMPANIES], "status": "Active"
+    }, fields=["name", "employee_name", "department", "company"], limit_page_length=2)
+    if (not user or user == "Guest" or not cint(frappe.db.get_value("User", user, "enabled"))
+        or len(rows) != 1 or not rows[0].department or rows[0].company not in COMPANIES
+        or (rows[0].company == OCL and
+            frappe.db.get_value("Department", rows[0].department, "company") != OCL)):
         if required:
-            deny("A single active OFL Employee with a department and enabled user is required.")
+            deny("A single active OFL or OCL Employee with a valid department and enabled user is required.")
         return None
     return rows[0]
 
 
-def require_role(role, employee=True):
+def require_role(role, employee=True, company=None, activation=True):
     user = frappe.session.user
     if user in ("Guest", None) or role not in frappe.get_roles(user):
         deny(f"You require the {role} role.")
     if employee:
-        return employee_for(user)
+        record = employee_for(user)
+        if company is not None and record.company != company:
+            deny("Your employee company does not match this request.")
+        if activation:
+            require_ocl_activation(record.company)
+        return record
+    if not cint(frappe.db.get_value("User", user, "enabled")):
+        deny("An enabled user is required.")
 
 
 def lock_request(name):
@@ -83,7 +111,8 @@ def eligible_item(code, user=None):
     return item
 
 
-def item_data(code, uom, qty, user=None):
+def item_data(code, uom, qty, user=None, company=COMPANY):
+    require_company(company)
     item = eligible_item(code, user)
     qty = numeric(qty, "Quantity")
     if uom == item.stock_uom:
@@ -93,11 +122,11 @@ def item_data(code, uom, qty, user=None):
         if len(matches) != 1:
             frappe.throw(f"Invalid or ambiguous UOM {uom} for {code}.")
         factor = numeric(matches[0].conversion_factor, "UOM conversion factor")
-    defaults = [r for r in item.item_defaults if r.company == COMPANY]
+    defaults = [r for r in item.item_defaults if r.company == company]
     if len(defaults) != 1 or not defaults[0].default_warehouse:
-        frappe.throw(f"Configure exactly one company default warehouse for {code} in {COMPANY}.")
+        frappe.throw(f"Configure exactly one company default warehouse for {code} in {company}.")
     warehouse = frappe.get_doc("Warehouse", defaults[0].default_warehouse)
-    if warehouse.company != COMPANY or cint(warehouse.is_group) or cint(warehouse.disabled):
+    if warehouse.company != company or cint(warehouse.is_group) or cint(warehouse.disabled):
         frappe.throw(f"Invalid source warehouse for {code}.")
     raw_stock_qty = numeric(qty * factor, "Stock quantity")
     stock_qty = flt(raw_stock_qty, 9)
@@ -119,19 +148,21 @@ def prohibited_accounts():
     return {r.account for r in frappe.get_single(SETTINGS).prohibited_accounts if r.account}
 
 
-def validate_account(expense_account, cost_center, require_config=False):
+def validate_account(expense_account, cost_center, require_config=False, company=COMPANY):
+    require_company(company)
     account = frappe.get_doc("Account", expense_account)
-    if (account.company != COMPANY or cint(account.is_group) or account.root_type != "Expense"
+    if (account.company != company or cint(account.is_group) or account.root_type != "Expense"
         or cint(account.get("disabled")) or account.account_type == "Stock Adjustment"):
         frappe.throw("The configured expense account is invalid.")
     prohibited = prohibited_accounts()
-    if require_config and not prohibited:
+    if require_config and (not prohibited or (company == OCL and not any(
+            frappe.db.get_value("Account", name, "company") == OCL for name in prohibited))):
         frappe.throw("Finance must configure prohibited accounts before posting.")
     if expense_account in prohibited or any(word in account.name.lower() for word in
             ("suspense", "stock adjustment", "stock reconciliation", "reconciliation")):
         frappe.throw("This expense account is prohibited for internal consumption.")
     cc = frappe.get_doc("Cost Center", cost_center)
-    if cc.company != COMPANY or cint(cc.is_group) or cint(cc.get("disabled")):
+    if cc.company != company or cint(cc.is_group) or cint(cc.get("disabled")):
         frappe.throw("The configured cost centre is invalid.")
 
 def validate_request_purpose(purpose, require_enabled=True):
@@ -157,13 +188,16 @@ def validate_request_purpose(purpose, require_enabled=True):
 
 
 
-def account_mapping(purpose, department):
+def account_mapping(purpose, department, company=COMPANY):
+    require_company(company)
+    if company == OCL and frappe.db.get_value("Department", department, "company") != OCL:
+        deny("Department must belong to OCL.")
     validate_request_purpose(purpose)
 
     rows = frappe.get_all(
         MAPPING,
         filters={
-            "company": COMPANY,
+            "company": company,
             "request_purpose": purpose,
             "department": department,
             "enabled": 1
@@ -184,7 +218,7 @@ def account_mapping(purpose, department):
     validate_account(
         mapping.expense_account,
         mapping.cost_center,
-        require_config=True
+        require_config=True, company=company
     )
 
     return mapping
@@ -214,8 +248,9 @@ def validate_batch_settings(lines):
         frappe.throw("Negative batch stock is enabled. Tracked IMR posting is blocked.")
 
 
-def validate_posted(entry, lines, mapping):
-    if len(entry.items) != len(lines) or entry.purpose != "Material Issue" or entry.company != COMPANY:
+def validate_posted(entry, lines, mapping, company=COMPANY):
+    require_company(company)
+    if len(entry.items) != len(lines) or entry.purpose != "Material Issue" or entry.company != company:
         frappe.throw("Stock Entry changed during native validation.")
     for detail, line in zip(entry.items, lines):
         if (detail.item_code != line.item_code or detail.s_warehouse != line.warehouse or detail.t_warehouse
@@ -259,10 +294,13 @@ def stock_context(entry, request):
 
 
 def create_stock_entry(request):
-    require_role(APPROVER)
-    if request.company != COMPANY or request.workflow_state != APPROVED:
+    company = require_company(request.company)
+    require_role(APPROVER, company=company)
+    if request.requested_by == frappe.session.user:
+        deny("Self-approval is prohibited.")
+    if request.workflow_state != APPROVED:
         frappe.throw("Request is not authorised for IMR posting.")
-    if not cint(frappe.db.get_single_value(SETTINGS, "enabled")):
+    if company == COMPANY and not cint(frappe.db.get_single_value(SETTINGS, "enabled")):
         frappe.throw("IMR posting is disabled pending configuration and staging acceptance.")
     if cint(frappe.db.get_single_value("Stock Settings", "allow_negative_stock")):
         frappe.throw("IMR posting is disabled while Allow Negative Stock is enabled.")
@@ -270,10 +308,10 @@ def create_stock_entry(request):
         frappe.throw("Gifts and Donations must exist as a Material Issue Stock Entry Type.")
     if frappe.db.sql(f"SELECT name FROM `tabStock Entry` WHERE {REFERENCE}=%s FOR UPDATE", (request.name,)):
         frappe.throw("A Stock Entry already exists for this request.")
-    mapping = account_mapping(request.request_purpose, request.department)
+    mapping = account_mapping(request.request_purpose, request.department, company=company)
     lines = []
     for row in request.items:
-        line = item_data(row.item_code, row.uom, row.qty, request.requested_by)
+        line = item_data(row.item_code, row.uom, row.qty, request.requested_by, company=company)
         if (row.stock_uom != line.stock_uom or abs(flt(row.conversion_factor)-line.conversion_factor)>TOLERANCE
             or abs(flt(row.stock_qty)-line.stock_qty)>TOLERANCE):
             frappe.throw("The item's UOM conversion changed. Reject and recreate the request.")
@@ -281,7 +319,7 @@ def create_stock_entry(request):
     validate_stock(lines)
     validate_batch_settings(lines)
     entry = frappe.new_doc("Stock Entry")
-    entry.update(dict(stock_entry_type=STOCK_ENTRY_TYPE, purpose="Material Issue", company=COMPANY,
+    entry.update(dict(stock_entry_type=STOCK_ENTRY_TYPE, purpose="Material Issue", company=company,
         set_posting_time=1, posting_date=nowdate(), posting_time=nowtime(),
         from_warehouse=None, to_warehouse=None,
         remarks=f"Internal Material Request: {request.name}\nPurpose: {request.request_purpose}\nApproved by: {frappe.session.user}"))
@@ -304,14 +342,14 @@ def create_stock_entry(request):
         entry.reload()
         if entry.get(REFERENCE) != request.name or entry.stock_entry_type != STOCK_ENTRY_TYPE:
             frappe.throw("IMR Stock Entry traceability was changed.")
-        validate_posted(entry, lines, mapping)
+        validate_posted(entry, lines, mapping, company=company)
     return entry
 
 
 def posted_item_costs(entry):
     """Current native outward valuation, keyed by Stock Entry Detail."""
-    if entry.docstatus != 1 or entry.company != COMPANY or entry.purpose != "Material Issue":
-        frappe.throw("IMR valuation requires a submitted OFL Material Issue.")
+    if entry.docstatus != 1 or entry.company not in COMPANIES or entry.purpose != "Material Issue":
+        frappe.throw("IMR valuation requires a submitted OFL or OCL Material Issue.")
     details = {d.name: d for d in entry.items}
     costs = defaultdict(float)
     quantities = defaultdict(float)

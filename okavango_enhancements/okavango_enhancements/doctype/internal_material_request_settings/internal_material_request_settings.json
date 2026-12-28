@@ -5,20 +5,31 @@
   "engine": "InnoDB",
   "field_order": [
     "enabled",
+    "enable_ocl_imr",
     "allow_cross_company_imr_monitoring",
     "prohibited_accounts",
     "approval_reminder_hours",
     "issue_reminder_minutes",
     "notifications_enabled",
     "operations_escalation_user",
-    "coo_escalation_user"
+    "coo_escalation_user",
+    "ocl_operations_escalation_user",
+    "ocl_coo_escalation_user"
   ],
   "fields": [
     {
       "fieldname": "enabled",
-      "label": "Enable Internal Material Request Posting",
+      "label": "Enable OFL Internal Material Request Posting",
       "fieldtype": "Check",
-      "default": "0"
+      "default": "0",
+      "description": "Existing OFL posting control. Unchanged stored value."
+    },
+    {
+      "fieldname": "enable_ocl_imr",
+      "label": "Enable OCL Internal Material Requests",
+      "fieldtype": "Check",
+      "default": "0",
+      "description": "Independent OCL activation; enable only after approved OCL account mappings, warehouse defaults and staging acceptance."
     },
     {
       "fieldname": "allow_cross_company_imr_monitoring",
@@ -62,6 +73,18 @@
     {
       "fieldname": "coo_escalation_user",
       "label": "COO Escalation User",
+      "fieldtype": "Link",
+      "options": "User"
+    },
+    {
+      "fieldname": "ocl_operations_escalation_user",
+      "label": "OCL Operations Escalation User",
+      "fieldtype": "Link",
+      "options": "User"
+    },
+    {
+      "fieldname": "ocl_coo_escalation_user",
+      "label": "OCL Executive Escalation User",
       "fieldtype": "Link",
       "options": "User"
     }

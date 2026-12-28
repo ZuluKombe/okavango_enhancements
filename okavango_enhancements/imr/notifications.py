@@ -8,9 +8,9 @@ from . import service as s
 LOG = "IMR Notification Log"
 
 
-def users_with_role(role):
+def users_with_role(role, company):
     candidates = frappe.get_all("Has Role", filters={"role":role,"parenttype":"User"}, pluck="parent")
-    return {user for user in candidates if s.employee_for(user, required=False)}
+    return {user for user in candidates if (employee := s.employee_for(user, required=False)) and employee.company == company}
 
 
 def notify(doc, event, event_key=None):
@@ -25,22 +25,24 @@ def notify(doc, event, event_key=None):
     }
     users = set()
     for role in roles[event]:
-        users.update(users_with_role(role))
+        users.update(users_with_role(role, doc.company))
     if event in ("approved","rejected","issued","cancelled","receipt_reminder"):
         users.add(doc.requested_by)
     if event in ("pending","approval_reminder"):
         users.discard(doc.requested_by)
-    if event in ("issue_escalation","day_end") and settings.operations_escalation_user:
-        users.add(settings.operations_escalation_user)
-    if event == "day_end" and settings.coo_escalation_user:
-        users.add(settings.coo_escalation_user)
+    operations = settings.ocl_operations_escalation_user if doc.company == s.OCL else settings.operations_escalation_user
+    executive = settings.ocl_coo_escalation_user if doc.company == s.OCL else settings.coo_escalation_user
+    if event in ("issue_escalation","day_end") and operations:
+        users.add(operations)
+    if event == "day_end" and executive:
+        users.add(executive)
     # Native Workflow sends the first approval alert when enabled; avoid duplicate.
     if event == "pending" and frappe.db.get_value("Workflow",
             {"document_type":s.IMR,"is_active":1},"send_email_alert"):
         return
     recipients = sorted({
         frappe.db.get_value("User", user, "email")
-        for user in users if s.employee_for(user, required=False)
+        for user in users if (employee := s.employee_for(user, required=False)) and employee.company == doc.company
     } - {None, ""})
     if not recipients:
         return
@@ -78,7 +80,7 @@ def reminders():
     if not cint(settings.notifications_enabled):
         return
     current = now_datetime()
-    candidates = frappe.get_all(s.IMR, filters={"company":s.COMPANY,"workflow_state":["in",[s.PENDING,s.APPROVED]]},
+    candidates = frappe.get_all(s.IMR, filters={"company":["in",s.COMPANIES],"workflow_state":["in",[s.PENDING,s.APPROVED]]},
         pluck="name",limit_page_length=0)
     for name in candidates:
         s.lock_request(name)

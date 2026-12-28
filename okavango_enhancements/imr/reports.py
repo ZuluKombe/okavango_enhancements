@@ -3,7 +3,7 @@ from collections import defaultdict
 import frappe
 from frappe.utils import flt, getdate, get_datetime, now_datetime, nowdate
 from . import service as s
-from .permissions import scope
+from .permissions import scope, report_company
 
 REPORTS = {
     "My Internal Material Requests": (s.REQUESTER,),
@@ -45,7 +45,7 @@ def authorise(report):
 
 def requests(report, filters):
     filters = frappe._dict(filters or {})
-    where = {"company":s.COMPANY}
+    where = {"company":report_company(frappe.session.user, filters.get("company"), own=report == "My Internal Material Requests")}
     if report == "My Internal Material Requests":
         where["requested_by"] = frappe.session.user
     if report == "Pending Approval Register":
@@ -67,7 +67,7 @@ def requests(report, filters):
         where["department"] = filters.department
     if filters.get("request_purpose"):
         where["request_purpose"] = filters.request_purpose
-    fields = [c["fieldname"] for c in BASE] + ["docstatus","stock_posted_on","pending_on","requested_by"]
+    fields = [c["fieldname"] for c in BASE] + ["company","docstatus","stock_posted_on","pending_on","requested_by"]
     if report in COST_REPORTS:
         fields += ["stock_entry","cancellation_reason","cancelled_by","cancelled_on"]
     else:
@@ -83,7 +83,7 @@ def detail_rows(rows, cancelled=False):
         if not row.stock_entry:
             continue
         entry = frappe.get_doc("Stock Entry",row.stock_entry)
-        if entry.get(s.REFERENCE)!=row.name or entry.company!=s.COMPANY or entry.docstatus != (2 if cancelled else 1):
+        if entry.get(s.REFERENCE)!=row.name or entry.company!=row.company or entry.docstatus != (2 if cancelled else 1):
             continue
         costs = s.posted_item_costs(entry) if not cancelled else {}
         for detail in entry.items:
@@ -113,8 +113,10 @@ def reconcile(rows, filters):
         if not r.docstatus and entries:
             add(r.name,entries[0].name,"Unsubmitted request has a generated Stock Entry.")
         for e in entries:
-            if e.name!=r.stock_entry or e.docstatus!=r.docstatus or e.company!=s.COMPANY:
+            if e.name!=r.stock_entry or e.docstatus!=r.docstatus or e.company!=r.company:
                 add(r.name,e.name,"Stock Entry link, company or document status mismatch.")
+                if e.company != r.company:
+                    continue
             if e.purpose!="Material Issue" or e.stock_entry_type!=s.STOCK_ENTRY_TYPE:
                 add(r.name,e.name,"Unexpected Stock Entry purpose/type.")
             entry=frappe.get_doc("Stock Entry",e.name)
@@ -141,7 +143,7 @@ def reconcile(rows, filters):
                     add(r.name,e.name,str(exc))
                 if set(expected_sle)!=set(ledger_qty) or any(abs(expected_sle[k]-ledger_qty[k])>s.TOLERANCE for k in expected_sle):
                     add(r.name,e.name,"Stock Ledger quantity mismatch.")
-                if frappe.db.get_value("Company",s.COMPANY,"enable_perpetual_inventory"):
+                if frappe.db.get_value("Company",r.company,"enable_perpetual_inventory"):
                     gl=frappe.get_all("GL Entry",filters={"voucher_type":"Stock Entry","voucher_no":e.name,"is_cancelled":0},
                         fields=["account","debit","credit"],limit_page_length=0)
                     costs={d.expense_account for d in entry.items}
@@ -165,7 +167,7 @@ def reconcile(rows, filters):
             add(r.name,r.stock_entry,"Approved request awaiting physical issue over two hours.")
     # Include orphan references regardless of the date filter: a control exception
     # must not vanish just because its parent is absent.
-    linked=frappe.get_all("Stock Entry",filters={"company":s.COMPANY,s.REFERENCE:["is","set"]},
+    linked=frappe.get_all("Stock Entry",filters={"company":report_company(frappe.session.user, (filters or {}).get("company")),s.REFERENCE:["is","set"]},
         fields=["name",s.REFERENCE],limit_page_length=0)
     for entry in linked:
         reference=entry.get(s.REFERENCE)
