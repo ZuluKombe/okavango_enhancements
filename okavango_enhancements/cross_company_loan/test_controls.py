@@ -68,6 +68,206 @@ class ControlsTest(unittest.TestCase):
         controls.require_finance()
         self.f.throw.assert_not_called()
 
+    def approved_advance(self):
+        loan = Doc(name="LOAN-TEST", company=controls.OWNER, applicant_type="Employee",
+                   applicant="EMP-TEST", docstatus=1, status="Sanctioned", repay_from_salary=1,
+                   disbursed_amount=0, is_secured_loan=0, is_term_loan=1, rate_of_interest=0,
+                   loan_application="APP-TEST", loan_product=None, loan_account="Advance",
+                   payment_account="Repayment", loan_amount=500)
+        app = Doc(name="APP-TEST", company=controls.OWNER, applicant_type="Employee",
+                  applicant="EMP-TEST", docstatus=1, workflow_state="Approved",
+                  custom_created_loan=loan.name, custom_payment_status="Ready for Payment",
+                  custom_disbursement_reference=None, loan_product=None,
+                  custom_loan_product_name="Payroll Advance Catering AIRTEL", loan_amount=500,
+                  is_term_loan=1, is_secured_loan=0, rate_of_interest=0)
+        product = Doc(name=app.custom_loan_product_name, company=controls.OWNER, disabled=0,
+                      loan_account="Advance", payment_account="Repayment", loan_charges=[],
+                      rate_of_interest=0)
+        records = {("Loan", loan.name): loan, ("Loan Application", app.name): app,
+                   ("Loan Product", product.name): product}
+        self.f.get_doc.side_effect = lambda doctype, name: records[(doctype, name)]
+        self.f.db.get_value.return_value = controls.OWNER
+        return loan, app, product
+
+    def test_legacy_approved_product_resolves_without_backfill(self):
+        loan, app, product = self.approved_advance()
+        self.assertEqual(controls.loan_and_application(loan.name), (loan, app))
+        self.assertIs(controls.resolve_approved_product(loan, app), product)
+        self.assertIsNone(loan.loan_product)
+        self.assertIsNone(app.loan_product)
+        self.f.db.set_value.assert_not_called()
+
+    def test_native_product_compatibility(self):
+        loan, app, product = self.approved_advance()
+        loan["loan_product"] = app["loan_product"] = product.name
+        app["custom_loan_product_name"] = None
+        self.assertIs(controls.resolve_approved_product(loan, app), product)
+
+    def test_mixed_native_and_custom_product_match(self):
+        for field in ("loan", "application"):
+            with self.subTest(field=field):
+                loan, app, product = self.approved_advance()
+                (loan if field == "loan" else app)["loan_product"] = product.name
+                self.assertIs(controls.resolve_approved_product(loan, app), product)
+
+    def test_missing_legacy_product_rejected(self):
+        loan, app, product = self.approved_advance()
+        app["custom_loan_product_name"] = None
+        with self.assertRaises(Rejected):
+            controls.resolve_approved_product(loan, app)
+        loan["loan_product"] = product.name
+        with self.assertRaises(Rejected):
+            controls.resolve_approved_product(loan, app)
+
+    def test_conflicting_native_or_custom_product_rejected(self):
+        for field in ("loan", "application", "custom"):
+            with self.subTest(field=field):
+                loan, app, product = self.approved_advance()
+                if field == "custom":
+                    loan["loan_product"] = app["loan_product"] = product.name
+                    app["custom_loan_product_name"] = "Other"
+                else:
+                    (loan if field == "loan" else app)["loan_product"] = "Other"
+                with self.assertRaises(Rejected):
+                    controls.resolve_approved_product(loan, app)
+
+    def test_wrong_legacy_product_metadata_rejected(self):
+        for field, bad in (("name", "Other"), ("company", controls.FUNDER),
+                           ("disabled", 1), ("loan_account", "Other"),
+                           ("payment_account", "Other"), ("rate_of_interest", 1),
+                           ("loan_charges", ["Charge"])):
+            with self.subTest(field=field):
+                loan, app, product = self.approved_advance()
+                product[field] = bad
+                with self.assertRaises(Rejected):
+                    controls.resolve_approved_product(loan, app)
+
+    def test_mismatched_approved_legacy_terms_rejected(self):
+        for field, bad in (("loan_amount", 501), ("is_term_loan", 0),
+                           ("is_secured_loan", 1), ("rate_of_interest", 1)):
+            with self.subTest(field=field):
+                loan, app, product = self.approved_advance()
+                app[field] = bad
+                with self.assertRaises(Rejected):
+                    controls.resolve_approved_product(loan, app)
+
+    def test_legacy_mapping_does_not_bypass_application_approval(self):
+        for field, bad in (("docstatus", 0), ("workflow_state", "Draft"),
+                           ("custom_payment_status", "Disbursed"), ("applicant", "Other"),
+                           ("company", controls.FUNDER), ("custom_created_loan", "Other"),
+                           ("custom_disbursement_reference", "LD")):
+            with self.subTest(field=field):
+                loan, app, product = self.approved_advance()
+                app[field] = bad
+                with self.assertRaises(Rejected):
+                    controls.loan_and_application(loan.name)
+
+    def test_managed_legacy_disbursement_native_product_guard(self):
+        loan, app, product = self.approved_advance()
+        journal = Doc(name="JE", docstatus=1, workflow_state="Approved", posting_date="2026-12-27",
+                      mode_of_payment="Airtel", custom_cross_company_loan=loan.name,
+                      custom_cross_company_due_to="Due To")
+        ld = Doc(against_loan=loan.name, company=controls.OWNER, applicant=loan.applicant,
+                 applicant_type="Employee", loan_product=None, loan_account=loan.loan_account,
+                 disbursement_account="Due To", disbursed_amount=loan.loan_amount,
+                 custom_mode_of_payment="Airtel", disbursement_date="2026-12-27",
+                 custom_cross_company_funding_journal=journal.name)
+        get = self.f.get_doc.side_effect
+        self.f.get_doc.side_effect = lambda doctype, name: journal if doctype == "Journal Entry" else get(doctype, name)
+        scope = controls._SCOPE.set(("post", journal.name, loan.name))
+        try:
+            with patch.object(controls, "require_config", return_value=Doc(due_to_account="Due To")):
+                controls.guard_disbursement(ld)
+                ld["loan_product"] = "Other"
+                with self.assertRaises(Rejected):
+                    controls.guard_disbursement(ld)
+        finally:
+            controls._SCOPE.reset(scope)
+
+    def test_direct_managed_disbursement_product_edit_denied(self):
+        doc = Doc(doctype="Loan Disbursement", name="LD", loan_product="New Product",
+                  custom_cross_company_funding_journal="JE", against_loan="LOAN")
+        doc["meta"] = Mock()
+        doc.meta.has_field.return_value = True
+        self.f.db.get_value.return_value = Doc(doc, loan_product=None)
+        with self.assertRaises(Rejected):
+            controls.direct_update_guard(doc)
+
+    def test_legacy_missing_product_record_is_not_accepted(self):
+        loan, app, product = self.approved_advance()
+        app["custom_loan_product_name"] = "Nonexistent Product"
+        with self.assertRaises(KeyError):
+            controls.resolve_approved_product(loan, app)
+
+    def test_staging_readiness_rejects_non_administrator(self):
+        for user in ("Guest", "finance@example.invalid", "executive@example.invalid"):
+            self.f.session.user = user
+            with self.subTest(user=user), self.assertRaises(Rejected):
+                controls.staging_readiness("LOAN-TEST", "Airtel")
+        self.f.get_doc.assert_not_called()
+
+    def test_staging_readiness_rejects_non_staging(self):
+        self.f.session.user = "Administrator"
+        self.f.local.site = "live.invalid"
+        with self.assertRaises(Rejected):
+            controls.staging_readiness("LOAN-TEST", "Airtel")
+        self.f.get_doc.assert_not_called()
+
+    def test_staging_readiness_is_read_only_and_uses_real_validation_path(self):
+        loan, app, product = self.approved_advance()
+        self.f.session.user = "Administrator"
+        with patch.object(controls, "require_config", return_value=Doc()), \
+             patch.object(controls, "expected", return_value=self.moves):
+            result = controls.staging_readiness(loan.name, "Airtel")
+        self.assertEqual(result["version"], "1.0.2")
+        self.assertEqual(result["product"], product.name)
+        self.assertTrue(result["legacy_product_mapping"])
+        self.assertFalse(result["active_funding_journal_exists"])
+        self.assertFalse(result["submitted_disbursement_exists"])
+        self.assertEqual(len(result["expected_gl"]), 4)
+        self.f.db.set_value.assert_not_called()
+        self.f.db.sql.assert_not_called()
+
+    def test_legacy_submit_uses_native_link_and_does_not_rewrite_source_products(self):
+        loan, app, product = self.approved_advance()
+        loan["posting_date"] = "2026-12-27"
+        updated = Doc(loan, status="Disbursed", disbursed_amount=loan.loan_amount)
+        ld = Mock(name="ld")
+        ld.name = "LD"
+        ld.flags = Doc()
+        journal = Doc(name="JE", custom_cross_company_loan=loan.name,
+                      custom_gl_approved_by=self.f.session.user, workflow_state="Approved",
+                      mode_of_payment="Airtel", posting_date="2026-12-27",
+                      cheque_date="2026-12-27", cheque_no="QA-REFERENCE")
+        source_get = self.f.get_doc.side_effect
+        created = []
+        def get_doc(doctype, name=None):
+            if isinstance(doctype, dict):
+                created.append(doctype)
+                return ld
+            if doctype == "Loan" and created:
+                return updated
+            return source_get(doctype, name)
+        self.f.get_doc.side_effect = get_doc
+        with patch.object(controls, "require_executive"), \
+             patch.object(controls, "require_config", return_value=Doc(due_to_account="Due To")), \
+             patch.object(controls, "lock_loan"), \
+             patch.object(controls, "expected", return_value=self.moves), \
+             patch.object(controls, "require_matching_rows"), \
+             patch.object(controls, "verify_gl") as verify:
+            controls.on_funding_submit(journal)
+        self.assertEqual(created[0]["loan_product"], None)
+        self.assertEqual(created[0]["disbursement_account"], "Due To")
+        self.assertEqual(created[0]["company"], controls.OWNER)
+        ld.insert.assert_called_once_with(ignore_permissions=True)
+        ld.submit.assert_called_once()
+        self.assertEqual(verify.call_count, 2)
+        self.f.db.set_value.assert_called_once_with("Loan Application", app.name,
+            {"custom_disbursement_reference": "LD", "custom_payment_status": "Disbursed"})
+        self.assertIsNone(loan.loan_product)
+        self.assertIsNone(app.loan_product)
+        self.assertIsNone(controls._SCOPE.get())
+
     def test_disabled_policy(self):
         with patch.object(controls, "settings", return_value=None), self.assertRaises(Rejected):
             controls.require_config()
