@@ -13,12 +13,16 @@ from .notifications import notify
 
 
 @frappe.whitelist()
-def get_request_context():
-    employee = s.require_role(s.REQUESTER)
+def get_request_context(employee_name=None):
+    if frappe.session.user == "Administrator" and not employee_name:
+        s.require_administrator_delegation()
+        return dict(company=s.COMPANY, requested_by=None, employee=None,
+                    employee_name=None, department=None)
+    employee, requester = s.draft_requester(employee_name)
 
     return dict(
         company=s.COMPANY,
-        requested_by=frappe.session.user,
+        requested_by=requester,
         employee=employee.name,
         employee_name=employee.employee_name,
         department=employee.department
@@ -35,7 +39,10 @@ def get_available_request_purposes(
     page_len,
     filters=None
 ):
-    s.require_role(s.REQUESTER)
+    if frappe.session.user == "Administrator":
+        s.require_administrator_delegation()
+    else:
+        s.require_role(s.REQUESTER)
 
     if doctype != s.PURPOSE_MASTER:
         frappe.throw("Invalid request purpose search.")
@@ -60,12 +67,12 @@ def get_available_request_purposes(
 
 
 @frappe.whitelist()
-def get_item_defaults(item_code):
-    s.require_role(s.REQUESTER)
+def get_item_defaults(item_code, employee_name=None):
+    employee, requester = s.draft_requester(employee_name)
 
     item = s.eligible_item(
         item_code,
-        frappe.session.user
+        requester
     )
 
     return dict(

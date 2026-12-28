@@ -412,5 +412,122 @@ class TestProductionReadiness(unittest.TestCase):
         self.f.get_all.assert_not_called()
 
 
+class TestAdministratorDelegation(unittest.TestCase):
+    setUp = TestProductionReadiness.setUp
+    def delegate_fixture(self):
+        self.f.session.user = "Administrator"
+        self.f.db.get_single_value.return_value = 1
+        self.f.db.get_value.side_effect = lambda dt, name, field, **kw: {
+            ("User", "Administrator", "enabled"): 1,
+            ("Employee", "EMP-1", "user_id"): "requester",
+            ("User", "requester", "enabled"): 1,
+            ("Department", "HR", "company"): self.s.COMPANY,
+        }.get((dt, name, field))
+        self.f.get_all.return_value = [Row(name="EMP-1", employee_name="Real User", department="HR")]
+        self.f.get_roles.return_value = [self.s.REQUESTER]
+
+    def test_admin_context_delegation(self):
+        self.delegate_fixture()
+        api = module(HERE / "api.py", frappe=self.f, s=self.s)
+        self.assertIsNone(api.get_request_context()["employee"])
+        self.assertEqual(api.get_request_context("EMP-1")["requested_by"], "requester")
+
+    def test_admin_flag_disabled(self):
+        self.delegate_fixture()
+        self.f.db.get_single_value.return_value = 0
+        with self.assertRaises(PermissionDenied):
+            self.s.delegated_employee("EMP-1")
+
+    def test_admin_no_employee_selected(self):
+        self.delegate_fixture()
+        with self.assertRaises(ValidationError):
+            self.s.delegated_employee(None)
+
+    def test_admin_ambiguous_employee(self):
+        self.delegate_fixture()
+        self.f.get_all.return_value *= 2
+        with self.assertRaises(PermissionDenied):
+            self.s.delegated_employee("EMP-1")
+
+    def test_admin_no_eligible_ofl_employee(self):
+        self.delegate_fixture()
+        self.f.get_all.return_value = []
+        with self.assertRaises(PermissionDenied):
+            self.s.delegated_employee("EMP-1")
+
+    def test_admin_department_wrong_company(self):
+        self.delegate_fixture()
+        old = self.f.db.get_value.side_effect
+        self.f.db.get_value.side_effect = lambda dt, name, field, **kw: "OCL" if dt == "Department" else old(dt, name, field, **kw)
+        with self.assertRaises(PermissionDenied):
+            self.s.delegated_employee("EMP-1")
+
+    def test_admin_target_without_role(self):
+        self.delegate_fixture()
+        self.f.get_roles.return_value = []
+        with self.assertRaises(PermissionDenied):
+            self.s.delegated_employee("EMP-1")
+
+    def test_admin_cannot_change_existing_non_delegated_draft(self):
+        self.delegate_fixture()
+        with self.assertRaises(PermissionDenied):
+            self.s.draft_requester("EMP-1", "requester", "requester")
+
+    def test_admin_can_edit_own_delegated_draft(self):
+        self.delegate_fixture()
+        self.assertEqual(self.s.draft_requester("EMP-1", "requester", "Administrator")[1], "requester")
+
+    def test_admin_cannot_change_represented_requester(self):
+        self.delegate_fixture()
+        with self.assertRaises(PermissionDenied):
+            self.s.draft_requester("EMP-1", "different-user", "Administrator")
+
+    def test_nonadmin_cannot_delegate(self):
+        self.delegate_fixture()
+        self.f.session.user = "requester"
+        with self.assertRaises(PermissionDenied):
+            self.s.delegated_employee("EMP-1")
+
+    def test_regular_requester_cannot_spoof_employee(self):
+        employee, user = self.s.draft_requester("forged-employee")
+        self.assertEqual((employee.name, user), ("EMP-1", "requester"))
+
+    def test_delegation_does_not_grant_approval(self):
+        self.delegate_fixture()
+        self.f.get_roles.return_value = [self.s.REQUESTER, self.s.APPROVER]
+        self.f.get_all.return_value = []
+        with self.assertRaises(PermissionDenied):
+            self.s.require_role(self.s.APPROVER)
+
+    def test_admin_controller_audit_identity(self):
+        self.delegate_fixture()
+        class Document:
+            def set(self, field, value):
+                setattr(self, field, value)
+        controller = module(CONTROLLER / "internal_material_request.py", frappe=self.f,
+                            s=self.s, Document=Document, nowdate=lambda: "2026-12-28")
+        doc = controller.InternalMaterialRequest()
+        doc.employee = "EMP-1"
+        doc.created_by = "forged"
+        doc.owner = "forged"
+        doc.initialize_request()
+        self.assertEqual((doc.owner, doc.requested_by, doc.created_by, doc.company),
+                         ("requester", "requester", "Administrator", self.s.COMPANY))
+        self.assertIn("created_by", controller.PROTECTED)
+
+    def test_admin_item_defaults_uses_represented_user(self):
+        self.delegate_fixture()
+        item = Row(name="ITEM", item_name="Item", stock_uom="Nos", uoms=[])
+        self.f.get_doc.return_value = item
+        self.f.has_permission.return_value = False
+        item.is_stock_item = 1
+        # Inject a mock item validator to check argument forwarding.
+        self.s.eligible_item = Mock(return_value=item)
+        api = module(HERE / "api.py", frappe=self.f, s=self.s)
+        api.get_item_defaults("ITEM", "EMP-1")
+        self.s.eligible_item.assert_called_once_with("ITEM", "requester")
+
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

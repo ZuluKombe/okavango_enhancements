@@ -52,6 +52,48 @@ def require_role(role, employee=True):
         return employee_for(user)
 
 
+def administrator_delegation_enabled():
+    return (
+        frappe.session.user == "Administrator"
+        and bool(cint(frappe.db.get_value("User", "Administrator", "enabled")))
+        and bool(cint(frappe.db.get_single_value(SETTINGS, "allow_administrator_request_creation")))
+    )
+
+
+def require_administrator_delegation():
+    if not administrator_delegation_enabled():
+        deny("Administrator delegated IMR creation is not enabled.")
+
+
+def delegated_employee(employee_name):
+    """Select the real, enabled OFL requester; never manufacture a requester."""
+    require_administrator_delegation()
+    if not employee_name or not isinstance(employee_name, str):
+        frappe.throw("Select the OFL employee on whose behalf you are requesting.")
+    user = frappe.db.get_value("Employee", employee_name, "user_id")
+    if not user or user in ("Administrator", "Guest"):
+        deny("The selected employee must have a valid linked user.")
+    employee = employee_for(user)
+    if employee.name != employee_name or REQUESTER not in frappe.get_roles(user):
+        deny("The selected employee must be an active OFL IMR Requester.")
+    if frappe.db.get_value("Department", employee.department, "company") != COMPANY:
+        deny("The selected employee must belong to an OFL department.")
+    return employee, user
+
+
+def draft_requester(employee_name, requested_by=None, created_by=None):
+    """Resolve the actor on a draft without changing approval/stock role checks."""
+    if frappe.session.user == "Administrator":
+        if requested_by is not None and created_by != "Administrator":
+            deny("Administrator may edit only drafts created through delegation.")
+        employee, user = delegated_employee(employee_name)
+        if requested_by is not None and user != requested_by:
+            deny("The selected requester has changed.")
+        return employee, user
+    employee = require_role(REQUESTER)
+    return employee, frappe.session.user
+
+
 def lock_request(name):
     rows = frappe.db.sql(
         "SELECT name, docstatus, workflow_state, modified FROM `tabInternal Material Request` "
