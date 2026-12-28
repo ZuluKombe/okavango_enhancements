@@ -100,7 +100,7 @@
    "label": "Stock UOM",
    "fieldtype": "Data",
    "read_only": 1,
-   "fetch_from": "replacement_item.stock_uom",
+   "description": "Validated and filled automatically on save.",
    "in_list_view": 1,
    "columns": 1
   },
