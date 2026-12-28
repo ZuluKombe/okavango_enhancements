@@ -199,10 +199,22 @@ def require_finance():
         deny("Salary Advance Finance role required.")
 
 
-def require_executive():
-    from okavango_enhancements.finance_gl_approval.controls import _enabled, is_authorized_approver
-    if not _enabled() or not is_authorized_approver():
-        deny("Existing named executive GL approval is mandatory.")
+def require_gl_policy():
+    from okavango_enhancements.finance_gl_approval import controls as gl
+    if not gl._enabled():
+        deny("Existing GL approval is disabled; managed funding cannot proceed.")
+    return gl
+
+
+def require_executive(doc):
+    # Apply the central named-user, site and separation-of-duties policy.
+    require_gl_policy()._require_approver(doc)
+
+
+def require_funding_cancellation(doc):
+    # Cancellation has a distinct central policy, including the existing
+    # Administrator-only workflow exception. Do not reuse approval checks.
+    require_gl_policy().before_cancel(doc)
 
 
 def amount(value):
@@ -291,7 +303,7 @@ def guard_journal(doc, method=None):
     moves = expected(loan, doc.mode_of_payment, s)
     require_matching_rows(doc, moves)
     if cint(doc.docstatus) == 1:
-        require_executive()
+        require_executive(doc)
 
 
 def verify_gl(voucher_type, voucher, targets):
@@ -310,7 +322,7 @@ def verify_gl(voucher_type, voucher, targets):
 def on_funding_submit(doc, method=None):
     if not doc.get(JE_LOAN):
         return
-    require_executive()
+    require_executive(doc)
     if doc.workflow_state != "Approved" or doc.get("custom_gl_approved_by") != frappe.session.user:
         deny("Funding journal must be approved and stamped by the existing executive workflow.")
     s = require_config()
@@ -422,7 +434,7 @@ def protect_managed_ld(doc, method=None):
 def before_funding_cancel(doc, method=None):
     if not doc.get(JE_LOAN):
         return
-    require_executive()
+    require_funding_cancellation(doc)
     lock_loan(doc.get(JE_LOAN))
     if frappe.db.exists("Loan Repayment", {"against_loan": doc.get(JE_LOAN), "docstatus": 1}):
         frappe.throw("A repayment exists; coordinated Finance reversal is required.")
