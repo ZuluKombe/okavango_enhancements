@@ -25,6 +25,26 @@ require("../../../public/js/kitchen_repack.js");
     first.replace_item=0;
     handlers["Replacement Request Line"].replace_item(frm,"line","first");
     assert.equal(first.replace_qty,0);
+    // Restricted Kitchen users must not trigger Frappe's implicit Item fetch.
+    const schema = require("../replacement_request_line/replacement_request_line.json");
+    const uomField = schema.fields.find(f => f.fieldname === "replacement_uom");
+    assert.equal(uomField.read_only, 1);
+    assert.ok(!uomField.fetch_from);
+    first.replacement_item = "SUBSTITUTE";
+    first.replacement_uom = "Old UOM";
+    let clientFetches = 0;
+    const originalCall = frappe.call;
+    frappe.call = () => { clientFetches++; throw Error("Unexpected client fetch"); };
+    frappe.model = {set_value:(dt, name, field, value)=>{locals[dt][name][field]=value}};
+    await handlers["Replacement Request Line"].replacement_item(frm,"line","first");
+    assert.equal(first.replacement_uom, "");
+    first.replacement_item = "";
+    first.replacement_uom = "Stale";
+    await handlers["Replacement Request Line"].replacement_item(frm,"line","first");
+    assert.equal(first.replacement_uom, "");
+    assert.equal(clientFetches, 0);
+    frappe.call = originalCall;
+    console.log("Restricted UOM: no implicit Item fetch; stale UOM cleared");
     // V15: exercise actual request button callbacks with a simulated Frappe form.
     const buttons = {};
     let allocation, callback, message, serial = 0;
