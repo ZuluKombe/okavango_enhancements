@@ -219,7 +219,7 @@ class ControlsTest(unittest.TestCase):
         with patch.object(controls, "require_config", return_value=Doc()), \
              patch.object(controls, "expected", return_value=self.moves):
             result = controls.staging_readiness(loan.name, "Airtel")
-        self.assertEqual(result["version"], "1.0.2")
+        self.assertEqual(result["version"], "1.0.5")
         self.assertEqual(result["product"], product.name)
         self.assertTrue(result["legacy_product_mapping"])
         self.assertFalse(result["active_funding_journal_exists"])
@@ -320,10 +320,52 @@ class ControlsTest(unittest.TestCase):
         self.f.throw.assert_not_called()
 
     def test_duplicate_reference_rejected(self):
-        self.f.db.sql.return_value = [("mode",)]
-        self.f.db.exists.return_value = "JE"
-        with self.assertRaises(Rejected):
+        # The transaction snapshot is stale, but the current read finds the
+        # draft committed by the other transaction while we waited.
+        self.f.db.exists.return_value = False
+        self.f.db.sql.side_effect = [[("mode",)], [("JE",)]]
+        with self.assertRaisesRegex(Rejected, "already assigned"):
             controls.reject_duplicate_reference("mode", "ref")
+        self.f.db.exists.assert_not_called()
+        calls = self.f.db.sql.call_args_list
+        self.assertIn("for update", calls[0].args[0].lower())
+        self.assertIn("for update", calls[1].args[0].lower())
+        self.assertEqual(calls[1].args[1], (controls.FUNDER, "mode", "ref"))
+
+    def test_reference_current_read_no_conflict(self):
+        self.f.db.sql.side_effect = [[("mode",)], []]
+        controls.reject_duplicate_reference("mode", "ref", "SELF")
+        query, params = self.f.db.sql.call_args.args
+        self.assertIn("name!=%s", query)
+        self.assertIn("docstatus<2", query)
+        self.assertIn("custom_cross_company_loan!=''", query)
+        self.assertEqual(params, (controls.FUNDER, "mode", "ref", "SELF"))
+        self.f.db.exists.assert_not_called()
+        self.f.throw.assert_not_called()
+
+    def test_reference_missing_mode_stops_before_lookup(self):
+        self.f.db.sql.return_value = []
+        with self.assertRaisesRegex(Rejected, "Payment mode not found"):
+            controls.reject_duplicate_reference("missing", "ref")
+        self.assertEqual(self.f.db.sql.call_count, 1)
+
+    def test_same_loan_current_read_ignores_stale_snapshot(self):
+        self.f.db.exists.return_value = False
+        self.f.db.sql.return_value = [("OTHER-JE",)]
+        self.assertEqual(controls.existing_funding("LOAN", "SELF", current=True), "OTHER-JE")
+        query, params = self.f.db.sql.call_args.args
+        self.assertIn("for update", query.lower())
+        self.assertIn("custom_cross_company_loan=%s", query)
+        self.assertIn("docstatus<2", query)
+        self.assertIn("name!=%s", query)
+        self.assertEqual(params, ("LOAN", "SELF"))
+        self.f.db.exists.assert_not_called()
+
+    def test_same_loan_current_read_no_conflict(self):
+        self.f.db.sql.return_value = []
+        self.assertIsNone(controls.existing_funding("LOAN", current=True))
+        self.assertEqual(self.f.db.sql.call_args.args[1], ("LOAN",))
+        self.f.db.exists.assert_not_called()
 
     def test_gl_exact_and_extra_or_missing_rejected(self):
         rows = [Doc(company=r.company, account=r.account, debit=r.debit, credit=r.credit) for r in self.moves]

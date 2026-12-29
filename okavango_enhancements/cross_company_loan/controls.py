@@ -162,7 +162,7 @@ def staging_readiness(loan_name, mode_of_payment):
     product = resolve_approved_product(loan, app)
     moves = expected(loan, mode_of_payment, s)
     return {
-        "version": "1.0.2",
+        "version": "1.0.5",
         "product": product.name,
         "legacy_product_mapping": not bool(loan.get("loan_product") and app.get("loan_product")),
         "active_funding_journal_exists": bool(existing_funding(loan.name)),
@@ -173,24 +173,45 @@ def staging_readiness(loan_name, mode_of_payment):
     }
 
 
-def existing_funding(loan, exclude=None):
-    filters = {JE_LOAN: loan, "docstatus": ["<", 2]}
+def existing_funding(loan, exclude=None, *, current=False):
+    if not current:
+        # Read-only readiness must not acquire any locks.
+        filters = {JE_LOAN: loan, "docstatus": ["<", 2]}
+        if exclude:
+            filters["name"] = ["!=", exclude]
+        return frappe.db.exists("Journal Entry", filters)
+
+    # A normal existence lookup can use a stale REPEATABLE READ snapshot
+    # even after lock_loan has waited for another request to commit.
+    query = """select name from `tabJournal Entry`
+        where custom_cross_company_loan=%s and docstatus<2"""
+    params = (loan,)
     if exclude:
-        filters["name"] = ["!=", exclude]
-    return frappe.db.exists("Journal Entry", filters)
+        query += " and name!=%s"
+        params += (exclude,)
+    rows = frappe.db.sql(query + " limit 1 for update", params)
+    return rows[0][0] if rows else None
 
 
 def reject_duplicate_reference(mode, reference, exclude=None):
     if not mode or not reference:
         frappe.throw("Payment mode and reference required.")
-    # Serialise concurrent use of the same payment reference across loans.
+    # Serialize the same payment mode across loans until the enclosing
+    # request commits or rolls back; never release this lock early.
     if not frappe.db.sql("select name from `tabMode of Payment` where name=%s for update", (mode,)):
         frappe.throw("Payment mode not found.")
-    filters = {"company": FUNDER, "mode_of_payment": mode, "cheque_no": reference,
-               JE_LOAN: ["is", "set"], "docstatus": ["<", 2]}
+    # A second transaction may already have established a consistent-read
+    # snapshot before waiting on the mode row. Use a locking/current read
+    # here too, not db.exists, so it sees the first committed draft.
+    query = """select name from `tabJournal Entry`
+        where company=%s and mode_of_payment=%s and cheque_no=%s
+        and custom_cross_company_loan is not null
+        and custom_cross_company_loan!='' and docstatus<2"""
+    params = (FUNDER, mode, reference)
     if exclude:
-        filters["name"] = ["!=", exclude]
-    if frappe.db.exists("Journal Entry", filters):
+        query += " and name!=%s"
+        params += (exclude,)
+    if frappe.db.sql(query + " limit 1 for update", params):
         frappe.throw("This payment reference is already assigned to a managed funding journal.")
 
 
@@ -254,14 +275,14 @@ def prepare_funding(loan_name, mode_of_payment, payment_reference, payment_date)
     app.check_permission("read")
     if not frappe.has_permission("Journal Entry", "create"):
         deny("Journal Entry create permission required.")
-    if existing_funding(loan_name):
-        frappe.throw("An active funding journal already exists for this loan.")
     if not payment_date or not isinstance(payment_reference, str) or not payment_reference.strip():
         frappe.throw("Confirmed payment reference required.")
     date = getdate(payment_date)
     if date > getdate() or date < getdate(loan.posting_date):
         frappe.throw("Payment date must be between loan sanction and today.")
     reject_duplicate_reference(mode_of_payment, payment_reference.strip())
+    if existing_funding(loan_name, current=True):
+        frappe.throw("An active funding journal already exists for this loan.")
     moves = expected(loan, mode_of_payment, s)
     je = frappe.get_doc({"doctype": "Journal Entry", "company": FUNDER,
         "voucher_type": "Journal Entry", "posting_date": date, "cheque_date": date,
@@ -297,9 +318,9 @@ def guard_journal(doc, method=None):
     s = require_config()
     lock_loan(linked)
     loan, app = loan_and_application(linked)
-    if doc.get(JE_DUE_TO) != s.due_to_account or existing_funding(linked, doc.name):
-        frappe.throw("Funding configuration changed or duplicate funding exists.")
     reject_duplicate_reference(doc.mode_of_payment, doc.cheque_no, doc.name)
+    if doc.get(JE_DUE_TO) != s.due_to_account or existing_funding(linked, doc.name, current=True):
+        frappe.throw("Funding configuration changed or duplicate funding exists.")
     moves = expected(loan, doc.mode_of_payment, s)
     require_matching_rows(doc, moves)
     if cint(doc.docstatus) == 1:
