@@ -29,6 +29,9 @@ REQUESTER, APPROVER, STORES, FINANCE, CANCELLER, CONFIG = (
 )
 ROLES = (REQUESTER, APPROVER, STORES, FINANCE, CANCELLER, CONFIG)
 TOLERANCE = 1e-8
+OCL_GROUP_APPROVER_FIELDS = (
+    "ocl_ceo_approver", "ocl_coo_approver", "ocl_operations_approver"
+)
 
 
 def deny(message):
@@ -65,16 +68,36 @@ def employee_for(user, required=True):
     return rows[0]
 
 
+def ocl_group_approvers():
+    """Administrator-controlled allowlist; no implicit grant from executive titles."""
+    if not cint(frappe.db.get_single_value(SETTINGS, "enable_ocl_group_approval")):
+        return set()
+    return {frappe.db.get_single_value(SETTINGS, field)
+            for field in OCL_GROUP_APPROVER_FIELDS} - {None, "", "Guest", "Administrator"}
+
+
+def ocl_group_role(user, role, company, employee=None):
+    """Only existing approval/cancellation roles cross OFL -> OCL."""
+    if company != OCL or role not in (APPROVER, CANCELLER) or not user:
+        return False
+    if user not in ocl_group_approvers() or role not in frappe.get_roles(user):
+        return False
+    record = employee or employee_for(user, required=False)
+    return bool(record and record.company == COMPANY
+                and frappe.db.get_value("Department", record.department, "company") == COMPANY)
+
+
 def require_role(role, employee=True, company=None, activation=True):
     user = frappe.session.user
     if user in ("Guest", None) or role not in frappe.get_roles(user):
         deny(f"You require the {role} role.")
     if employee:
         record = employee_for(user)
-        if company is not None and record.company != company:
+        if company is not None and record.company != company and not ocl_group_role(
+                user, role, company, employee=record):
             deny("Your employee company does not match this request.")
         if activation:
-            require_ocl_activation(record.company)
+            require_ocl_activation(company or record.company)
         return record
     if not cint(frappe.db.get_value("User", user, "enabled")):
         deny("An enabled user is required.")

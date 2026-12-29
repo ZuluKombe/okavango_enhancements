@@ -10,7 +10,9 @@ LOG = "IMR Notification Log"
 
 def users_with_role(role, company):
     candidates = frappe.get_all("Has Role", filters={"role":role,"parenttype":"User"}, pluck="parent")
-    return {user for user in candidates if (employee := s.employee_for(user, required=False)) and employee.company == company}
+    return {user for user in candidates
+            if (employee := s.employee_for(user, required=False))
+            and (employee.company == company or s.ocl_group_role(user, role, company, employee))}
 
 
 def notify(doc, event, event_key=None):
@@ -42,7 +44,10 @@ def notify(doc, event, event_key=None):
         return
     recipients = sorted({
         frappe.db.get_value("User", user, "email")
-        for user in users if (employee := s.employee_for(user, required=False)) and employee.company == doc.company
+        for user in users if (employee := s.employee_for(user, required=False))
+        and (employee.company == doc.company or (
+            event in ("pending", "approval_reminder", "issue_escalation", "day_end")
+            and s.ocl_group_role(user, s.APPROVER, doc.company, employee)))
     } - {None, ""})
     if not recipients:
         return

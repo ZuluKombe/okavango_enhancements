@@ -10,6 +10,24 @@ class InternalMaterialRequestSettings(Document):
         previous = cint(frappe.db.get_single_value(s.SETTINGS, "allow_administrator_request_creation"))
         if cint(self.allow_administrator_request_creation) != previous and frappe.session.user != "Administrator":
             s.deny("Only Administrator may change delegated request creation.")
+        group_fields = ("enable_ocl_group_approval",) + s.OCL_GROUP_APPROVER_FIELDS
+        for field in group_fields:
+            old = frappe.db.get_single_value(s.SETTINGS, field)
+            new = self.get(field)
+            changed = (cint(new) != cint(old) if field == "enable_ocl_group_approval"
+                       else (new or "") != (old or ""))
+            if changed and frappe.session.user != "Administrator":
+                s.deny("Only Administrator may configure OCL group approval.")
+        if cint(self.enable_ocl_group_approval):
+            users = [self.get(field) for field in s.OCL_GROUP_APPROVER_FIELDS]
+            if not all(users) or len(set(users)) != len(users):
+                frappe.throw("Select three distinct OCL group approvers.")
+            for user in users:
+                employee = s.employee_for(user, required=False)
+                if (not employee or employee.company != s.COMPANY
+                    or frappe.db.get_value("Department", employee.department, "company") != s.COMPANY
+                    or s.APPROVER not in frappe.get_roles(user)):
+                    frappe.throw("Each OCL group approver must be an active OFL IMR Approver.")
         if cint(self.approval_reminder_hours) < 1 or cint(self.issue_reminder_minutes) < 1:
             frappe.throw("Reminder intervals must be positive.")
         accounts = set()
@@ -47,5 +65,8 @@ class InternalMaterialRequestSettings(Document):
             for company, operations, executive in groups:
                 for user in (operations, executive):
                     employee = s.employee_for(user, required=False) if user else None
-                    if not employee or employee.company != company:
+                    if not employee or (employee.company != company
+                        and not (company == s.OCL and cint(self.enable_ocl_group_approval)
+                                 and user in [self.get(field) for field in s.OCL_GROUP_APPROVER_FIELDS]
+                                 and s.APPROVER in frappe.get_roles(user))):
                         frappe.throw(f"Configure active escalation users for {company}.")

@@ -4,13 +4,13 @@ import frappe
 from frappe.utils import nowdate, getdate, add_months, get_first_day, flt
 
 from . import service as s
-from .permissions import scope, report_company
+from .permissions import scope, report_company, roles_for_company
 
 
 @frappe.whitelist()
 def get_dashboard(company=None):
     company = report_company(frappe.session.user, company)
-    roles = set(frappe.get_roles())
+    roles = roles_for_company(frappe.session.user, company)
 
     if scope(frappe.session.user, company) != "all" or (
         frappe.session.user != "Administrator"

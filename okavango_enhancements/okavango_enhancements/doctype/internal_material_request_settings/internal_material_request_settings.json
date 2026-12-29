@@ -8,6 +8,10 @@
     "enable_ocl_imr",
     "allow_administrator_request_creation",
     "allow_cross_company_imr_monitoring",
+    "enable_ocl_group_approval",
+    "ocl_ceo_approver",
+    "ocl_coo_approver",
+    "ocl_operations_approver",
     "prohibited_accounts",
     "approval_reminder_hours",
     "issue_reminder_minutes",
@@ -45,6 +49,34 @@
       "fieldtype": "Check",
       "default": "0",
       "description": "Read-only OFL IMR monitoring for enabled OCL employees with System Manager, IMR Configuration Manager and IMR Finance Reviewer roles."
+    },
+    {
+      "fieldname": "enable_ocl_group_approval",
+      "label": "Enable Designated OFL Group Approvers for OCL",
+      "fieldtype": "Check",
+      "default": "0",
+      "description": "Administrator only. Existing IMR Approver/Canceller roles are required. No cross-company requesting or stores authority."
+    },
+    {
+      "fieldname": "ocl_ceo_approver",
+      "label": "OCL Group CEO Approver",
+      "fieldtype": "Link",
+      "options": "User",
+      "depends_on": "eval:doc.enable_ocl_group_approval"
+    },
+    {
+      "fieldname": "ocl_coo_approver",
+      "label": "OCL Group COO Approver",
+      "fieldtype": "Link",
+      "options": "User",
+      "depends_on": "eval:doc.enable_ocl_group_approval"
+    },
+    {
+      "fieldname": "ocl_operations_approver",
+      "label": "OCL Group Operations Approver",
+      "fieldtype": "Link",
+      "options": "User",
+      "depends_on": "eval:doc.enable_ocl_group_approval"
     },
     {
       "fieldname": "prohibited_accounts",

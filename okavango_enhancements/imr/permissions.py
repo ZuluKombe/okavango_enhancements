@@ -29,12 +29,27 @@ def scope(user, company=None):
     if (company is None or company == s.COMPANY) and cross_company_monitor(user):
         return "all"
     employee = s.employee_for(user, required=False)
-    if not employee or (company is not None and company != employee.company):
+    if not employee:
         return "none"
     roles = set(frappe.get_roles(user))
+    if company is not None and company != employee.company:
+        return "all" if any(s.ocl_group_role(user, role, company, employee)
+                            for role in (s.APPROVER, s.CANCELLER)) else "none"
     if roles & READ_ALL:
         return "all"
     return "own" if s.REQUESTER in roles else "none"
+
+
+
+def roles_for_company(user, company):
+    """Never carry unrelated OFL roles into the designated OCL exception."""
+    roles = set(frappe.get_roles(user))
+    if company == s.OCL and user != "Administrator":
+        employee = s.employee_for(user, required=False)
+        if employee and employee.company == s.COMPANY:
+            return {role for role in (s.APPROVER, s.CANCELLER)
+                    if s.ocl_group_role(user, role, company, employee)}
+    return roles
 
 
 def report_company(user, requested=None, own=False):
@@ -81,8 +96,20 @@ def has_permission(doc, user=None, permission_type=None, **kwargs):
     read_only = ptype in ("read", "select", "print", "export", "report")
     # The existing OCL manager exception grants monitoring of OFL, never OFL mutations.
     if not read_only and user != "Administrator":
-        if not employee or company != employee.company:
+        if not employee:
             return False
+        if company != employee.company:
+            # The exception never applies to creation or editing requester drafts.
+            if new or not saved:
+                return False
+            if ptype == "submit" or (ptype == "write" and saved.docstatus == 0 and saved.workflow_state == s.PENDING):
+                role = s.APPROVER
+            elif ptype == "cancel" or (ptype == "write" and saved.docstatus == 1 and saved.workflow_state == s.APPROVED):
+                role = s.CANCELLER
+            else:
+                return False
+            if not s.ocl_group_role(user, role, company, employee):
+                return False
         if company == s.OCL and not s.ocl_enabled() and (
             new or ptype == "submit" or (ptype == "write" and saved.docstatus == 0)
         ):
@@ -110,7 +137,7 @@ def has_permission(doc, user=None, permission_type=None, **kwargs):
     if ptype == "cancel":
         return None if s.CANCELLER in roles else False
     if ptype == "export":
-        return None if s.FINANCE in roles else False
+        return None if s.FINANCE in roles_for_company(user, company) else False
     return None
 
 
@@ -124,7 +151,8 @@ def stock_query(user=None):
     table = "`tabStock Entry`"
     predicate = f"COALESCE({table}.{s.REFERENCE}, '') = ''"
     companies = [c for c in s.COMPANIES if scope(user, c) == "all"]
-    if companies and set(frappe.get_roles(user)) & COST_ROLES:
+    companies = [c for c in companies if roles_for_company(user, c) & COST_ROLES]
+    if companies:
         allowed = ", ".join(frappe.db.escape(c) for c in companies)
         predicate = f"({predicate} OR ({table}.company IN ({allowed}) AND EXISTS (SELECT 1 FROM `tabInternal Material Request` r WHERE r.name={table}.{s.REFERENCE} AND r.stock_entry={table}.name AND r.company={table}.company)))"
     return f"({previous}) AND ({predicate})" if previous else predicate
@@ -143,7 +171,7 @@ def stock_permission(doc, user=None, permission_type=None, **kwargs):
     if user == "Administrator":
         return previous
     ptype = kwargs.get("ptype") or permission_type or "read"
-    if ptype not in ("read", "select", "print") or scope(user, doc.company) != "all" or not (set(frappe.get_roles(user)) & COST_ROLES):
+    if ptype not in ("read", "select", "print") or scope(user, doc.company) != "all" or not (roles_for_company(user, doc.company) & COST_ROLES):
         return False
     request = frappe.db.get_value(s.IMR, ref, ["company", "stock_entry"], as_dict=True)
     if not request or request.company not in s.COMPANIES or doc.company != request.company or request.stock_entry != doc.name:

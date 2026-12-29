@@ -256,24 +256,24 @@ class TestProductionReadiness(unittest.TestCase):
         self.f.db.set_value.assert_not_called()
 
     def test_reconciliation_and_cost_reports_deny_requester(self):
-        r = module(HERE / "reports.py", frappe=self.f, s=self.s, scope=self.p.scope, report_company=self.p.report_company)
+        r = module(HERE / "reports.py", frappe=self.f, s=self.s, scope=self.p.scope, report_company=self.p.report_company, roles_for_company=self.p.roles_for_company)
         for name in r.COST_REPORTS:
             with self.subTest(report=name), self.assertRaises(PermissionDenied):
                 r.authorise(name)
 
     def test_reconciliation_finance_authorised(self):
         self.f.get_roles.return_value = [self.s.FINANCE]
-        r = module(HERE / "reports.py", frappe=self.f, s=self.s, scope=self.p.scope, report_company=self.p.report_company)
+        r = module(HERE / "reports.py", frappe=self.f, s=self.s, scope=self.p.scope, report_company=self.p.report_company, roles_for_company=self.p.roles_for_company)
         r.authorise("IMR Reconciliation Report")
 
     def test_dashboard_requester_denied(self):
-        d = module(HERE / "dashboard.py", frappe=self.f, s=self.s, scope=self.p.scope, report_company=self.p.report_company)
+        d = module(HERE / "dashboard.py", frappe=self.f, s=self.s, scope=self.p.scope, report_company=self.p.report_company, roles_for_company=self.p.roles_for_company)
         with self.assertRaises(PermissionDenied):
             d.get_dashboard()
         self.f.get_list.assert_not_called()
 
     def dashboard(self):
-        return module(HERE / "dashboard.py", frappe=self.f, s=self.s, scope=self.p.scope, report_company=self.p.report_company,
+        return module(HERE / "dashboard.py", frappe=self.f, s=self.s, scope=self.p.scope, report_company=self.p.report_company, roles_for_company=self.p.roles_for_company,
                       nowdate=lambda: "2026-12-22", get_first_day=lambda v: date(2026, 12, 1),
                       getdate=lambda v: date.fromisoformat(v) if isinstance(v, str) else v,
                       add_months=lambda d, offset: date(d.year, d.month+offset, 1),
@@ -313,7 +313,7 @@ class TestProductionReadiness(unittest.TestCase):
         self.assertEqual(values["Marketing & Barter"], 0)
 
     def reconcile_cancelled(self, active_gl):
-        r = module(HERE / "reports.py", frappe=self.f, s=self.s, scope=self.p.scope, report_company=self.p.report_company,
+        r = module(HERE / "reports.py", frappe=self.f, s=self.s, scope=self.p.scope, report_company=self.p.report_company, roles_for_company=self.p.roles_for_company,
                    defaultdict=defaultdict, flt=float)
         entry = Row(name="SE-1", docstatus=2, company=self.s.COMPANY,
                     purpose="Material Issue", stock_entry_type=self.s.STOCK_ENTRY_TYPE,
@@ -773,6 +773,158 @@ class TestCombinedIMR(unittest.TestCase):
         doc.workflow_state = self.s.PENDING
         self.assertIs(self.p.has_permission(doc, "Administrator", "submit"), False)
         self.assertIs(self.p.has_permission(doc, "Administrator", "write"), False)
+
+
+class TestDesignatedOCLGroupApproval(unittest.TestCase):
+    get_all = TestOCLMultiCompany.get_all
+    get_value = TestOCLMultiCompany.get_value
+    doc = TestOCLMultiCompany.doc
+
+    def setUp(self):
+        TestOCLMultiCompany.setUp(self)
+        self.group_enabled = True
+        self.designated = {"ocl_ceo_approver": "ceo", "ocl_coo_approver": "coo",
+                           "ocl_operations_approver": "peter"}
+        for user in ("ceo", "coo", "peter", "outsider"):
+            self.people[user] = Row(name=user, company=self.s.COMPANY, department="OFL-Dept")
+            self.roles[user] = [self.s.APPROVER, self.s.REQUESTER, self.s.STORES, self.s.FINANCE]
+        for user in ("ceo", "coo"):
+            self.roles[user].append(self.s.CANCELLER)
+        old = self.f.db.get_single_value.side_effect
+        self.f.db.get_single_value.side_effect = lambda dt, field: (
+            int(self.group_enabled) if field == "enable_ocl_group_approval"
+            else self.designated[field] if field in self.designated else old(dt, field))
+
+    def pending(self):
+        doc = self.doc(self.s.OCL)
+        doc.workflow_state = self.s.PENDING
+        doc.created_by = "ocl"
+        return doc
+
+    def test_group_three_approve(self):
+        for user in ("ceo", "coo", "peter"):
+            self.f.session.user = user
+            doc = self.pending()
+            self.assertIsNone(self.p.has_permission(doc, user, "read"))
+            self.assertIsNone(self.p.has_permission(doc, user, "write"))
+            self.assertIsNone(self.p.has_permission(doc, user, "submit"))
+            self.assertEqual(self.s.require_role(self.s.APPROVER, company=self.s.OCL).company, self.s.COMPANY)
+            self.assertIn(self.s.OCL, self.p.query_conditions(user))
+
+    def test_group_cancel_preserves_existing_roles(self):
+        doc = self.pending()
+        doc.workflow_state, doc.docstatus = self.s.APPROVED, 1
+        for user in ("ceo", "coo", "peter"):
+            self.f.session.user = user
+            if user == "peter":
+                self.assertIs(self.p.has_permission(doc, user, "cancel"), False)
+                with self.assertRaises(PermissionDenied):
+                    self.s.require_role(self.s.CANCELLER, company=self.s.OCL, activation=False)
+            else:
+                self.assertIsNone(self.p.has_permission(doc, user, "write"))
+                self.assertIsNone(self.p.has_permission(doc, user, "cancel"))
+                self.s.require_role(self.s.CANCELLER, company=self.s.OCL, activation=False)
+
+    def test_group_off_and_non_designated_denied(self):
+        self.assertIs(self.p.has_permission(self.pending(), "outsider", "read"), False)
+        self.group_enabled = False
+        self.assertIs(self.p.has_permission(self.pending(), "ceo", "submit"), False)
+        self.assertIs(self.p.has_permission(self.pending(), "ceo", "read"), False)
+
+    def test_group_no_new_ocl_or_draft_edit(self):
+        self.assertIs(self.p.has_permission(self.doc(self.s.OCL, new=True), "ceo", "create"), False)
+        self.assertIs(self.p.has_permission(self.doc(self.s.OCL), "ceo", "write"), False)
+        self.f.session.user = "ceo"
+        self.assertEqual(self.s.require_role(self.s.REQUESTER).company, self.s.COMPANY)
+        with self.assertRaises(PermissionDenied):
+            self.s.require_role(self.s.REQUESTER, company=self.s.OCL)
+
+    def test_group_no_self_approval(self):
+        doc = self.pending()
+        doc.created_by = "ceo"
+        self.assertIs(self.p.has_permission(doc, "ceo", "submit"), False)
+        self.assertIs(self.p.has_permission(doc, "ceo", "write"), False)
+        doc.created_by, doc.requested_by = "ocl", "ceo"
+        self.assertIs(self.p.has_permission(doc, "ceo", "submit"), False)
+
+    def test_group_other_roles_not_extended(self):
+        self.f.session.user = "peter"
+        self.assertEqual(self.p.roles_for_company("peter", self.s.OCL), {self.s.APPROVER})
+        for role in (self.s.STORES, self.s.FINANCE):
+            with self.assertRaises(PermissionDenied):
+                self.s.require_role(role, company=self.s.OCL)
+        self.assertIs(self.p.has_permission(self.pending(), "peter", "export"), False)
+
+    def test_group_denied_when_disabled_or_role_revoked(self):
+        self.f.session.user = "ceo"
+        self.enabled = False
+        self.assertIs(self.p.has_permission(self.pending(), "ceo", "submit"), False)
+        with self.assertRaises(PermissionDenied):
+            self.s.require_role(self.s.APPROVER, company=self.s.OCL)
+        self.enabled = True
+        self.roles["ceo"].remove(self.s.APPROVER)
+        self.assertIs(self.p.has_permission(self.pending(), "ceo", "submit"), False)
+
+    def test_group_wrong_department_or_disabled_user_denied(self):
+        self.people["ceo"].department = "OCL-Dept"
+        self.assertIs(self.p.has_permission(self.pending(), "ceo", "read"), False)
+        self.people["ceo"].department = "OFL-Dept"
+        self.user_enabled = False
+        self.assertIs(self.p.has_permission(self.pending(), "ceo", "read"), False)
+
+    def test_group_notifications_include_only_designated_approvers(self):
+        n = module(HERE / "notifications.py", frappe=self.f, s=self.s)
+        self.f.get_all.side_effect = lambda dt, **kw: (
+            ["ceo", "coo", "peter", "outsider"] if dt == "Has Role" else self.get_all(dt, **kw))
+        self.assertEqual(n.users_with_role(self.s.APPROVER, self.s.OCL), {"ceo", "coo", "peter"})
+        self.assertEqual(n.users_with_role(self.s.STORES, self.s.OCL), set())
+
+
+class TestOCLGroupSettings(unittest.TestCase):
+    setUp = TestDesignatedOCLGroupApproval.setUp
+    get_all = TestDesignatedOCLGroupApproval.get_all
+    get_value = TestDesignatedOCLGroupApproval.get_value
+    """Settings tests use the actual settings controller and isolate DB reads."""
+    def settings(self):
+        path = HERE.parent / "okavango_enhancements/doctype/internal_material_request_settings/internal_material_request_settings.py"
+        m = module(path, frappe=self.f, s=self.s, cint=lambda v: int(v or 0), Document=Row)
+        self.f.session.user = "Administrator"
+        self.roles["Administrator"] = [self.s.CONFIG]
+        self.roles["monitor"].append(self.s.CONFIG)
+        self.group_enabled = False
+        return m.InternalMaterialRequestSettings(
+            enable_ocl_group_approval=1, ocl_ceo_approver="ceo",
+            ocl_coo_approver="coo", ocl_operations_approver="peter",
+            approval_reminder_hours=2, issue_reminder_minutes=60,
+            prohibited_accounts=[], enabled=0, enable_ocl_imr=0, notifications_enabled=0)
+
+    def test_only_admin_can_activate_or_replace_allowlist(self):
+        doc = self.settings()
+        self.f.session.user = "monitor"
+        with self.assertRaisesRegex(PermissionDenied, "Only Administrator"):
+            doc.validate()
+        self.group_enabled = True
+        doc["ocl_operations_approver"] = "outsider"
+        with self.assertRaisesRegex(PermissionDenied, "Only Administrator"):
+            doc.validate()
+
+    def test_admin_can_configure_three_existing_approvers(self):
+        self.settings().validate()
+
+    def test_duplicate_or_blank_users_rejected(self):
+        doc = self.settings()
+        doc["ocl_operations_approver"] = "ceo"
+        with self.assertRaisesRegex(ValidationError, "three distinct"):
+            doc.validate()
+        doc["ocl_operations_approver"] = ""
+        with self.assertRaisesRegex(ValidationError, "three distinct"):
+            doc.validate()
+
+    def test_non_approver_rejected(self):
+        doc = self.settings()
+        self.roles["peter"].remove(self.s.APPROVER)
+        with self.assertRaisesRegex(ValidationError, "active OFL IMR Approver"):
+            doc.validate()
 
 
 if __name__ == "__main__":

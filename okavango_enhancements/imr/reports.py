@@ -3,7 +3,7 @@ from collections import defaultdict
 import frappe
 from frappe.utils import flt, getdate, get_datetime, now_datetime, nowdate
 from . import service as s
-from .permissions import scope, report_company
+from .permissions import scope, report_company, roles_for_company
 
 REPORTS = {
     "My Internal Material Requests": (s.REQUESTER,),
@@ -45,7 +45,10 @@ def authorise(report):
 
 def requests(report, filters):
     filters = frappe._dict(filters or {})
-    where = {"company":report_company(frappe.session.user, filters.get("company"), own=report == "My Internal Material Requests")}
+    company = report_company(frappe.session.user, filters.get("company"), own=report == "My Internal Material Requests")
+    if frappe.session.user != "Administrator" and not set(REPORTS[report]) & roles_for_company(frappe.session.user, company):
+        s.deny("You are not authorised for this IMR report in this company.")
+    where = {"company": company}
     if report == "My Internal Material Requests":
         where["requested_by"] = frappe.session.user
     if report == "Pending Approval Register":
