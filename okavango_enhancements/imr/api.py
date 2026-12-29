@@ -16,7 +16,8 @@ from .notifications import notify
 def get_request_context(employee_name=None):
     if frappe.session.user == "Administrator" and not employee_name:
         s.require_administrator_delegation()
-        return dict(company=s.COMPANY, requested_by=None, employee=None,
+        company = s.COMPANY if s.administrator_delegation_enabled(s.COMPANY) else s.OCL
+        return dict(company=company, requested_by=None, employee=None,
                     employee_name=None, department=None)
     employee, requester = s.draft_requester(employee_name)
 

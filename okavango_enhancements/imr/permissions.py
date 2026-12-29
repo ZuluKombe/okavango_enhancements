@@ -116,7 +116,7 @@ def has_permission(doc, user=None, permission_type=None, **kwargs):
             return False
     if new and ptype in ("create", "write"):
         if user == "Administrator":
-            return None if company == s.COMPANY and s.administrator_delegation_enabled() else False
+            return None if s.administrator_delegation_enabled(company, user) else False
         return None if access != "none" and s.REQUESTER in roles and employee else False
     if access == "none" or (access == "own" and (saved.requested_by if saved else doc.requested_by) != user):
         return False
@@ -125,14 +125,18 @@ def has_permission(doc, user=None, permission_type=None, **kwargs):
             return False
         if saved.docstatus == 0 and saved.workflow_state == s.DRAFT:
             if user == "Administrator":
-                return None if company == s.COMPANY and saved.created_by == user and s.administrator_delegation_enabled() else False
+                return None if saved.created_by == user and s.administrator_delegation_enabled(company, user) else False
             return None if s.REQUESTER in roles and saved.requested_by == user else False
         if saved.docstatus == 0 and saved.workflow_state == s.PENDING:
+            if user == "Administrator" and not s.administrator_approval_enabled(company, user):
+                return False
             return None if s.APPROVER in roles and user not in (saved.requested_by, saved.created_by) else False
         if saved.docstatus == 1 and saved.workflow_state == s.APPROVED:
             return None if s.CANCELLER in roles else False
         return False
     if ptype == "submit":
+        if user == "Administrator" and not s.administrator_approval_enabled(company, user):
+            return False
         return None if saved and s.APPROVER in roles and user not in (saved.requested_by, saved.created_by) else False
     if ptype == "cancel":
         return None if s.CANCELLER in roles else False

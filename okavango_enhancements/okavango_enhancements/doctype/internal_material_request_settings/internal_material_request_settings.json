@@ -7,6 +7,8 @@
     "enabled",
     "enable_ocl_imr",
     "allow_administrator_request_creation",
+    "allow_administrator_ocl_request_creation",
+    "allow_administrator_approval",
     "allow_cross_company_imr_monitoring",
     "enable_ocl_group_approval",
     "ocl_ceo_approver",
@@ -42,6 +44,20 @@
       "fieldtype": "Check",
       "default": "0",
       "description": "Only Administrator can enable or use this option. Employee identity and normal approval controls remain mandatory."
+    },
+    {
+      "fieldname": "allow_administrator_ocl_request_creation",
+      "label": "Allow Administrator to Create on Behalf of OCL Employee",
+      "fieldtype": "Check",
+      "default": "0",
+      "description": "Administrator only. OCL IMR must also be enabled. Requester identity, department and company validation remain mandatory."
+    },
+    {
+      "fieldname": "allow_administrator_approval",
+      "label": "Allow Administrator IMR Approval (OFL and OCL)",
+      "fieldtype": "Check",
+      "default": "0",
+      "description": "Administrator only. Applies to both enabled companies. Administrator cannot approve or reject a request they created or requested; normal stock and accounting controls remain mandatory."
     },
     {
       "fieldname": "allow_cross_company_imr_monitoring",

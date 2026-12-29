@@ -7,9 +7,11 @@ from okavango_enhancements.imr import service as s
 class InternalMaterialRequestSettings(Document):
     def validate(self):
         s.require_role(s.CONFIG, employee=False)
-        previous = cint(frappe.db.get_single_value(s.SETTINGS, "allow_administrator_request_creation"))
-        if cint(self.allow_administrator_request_creation) != previous and frappe.session.user != "Administrator":
-            s.deny("Only Administrator may change delegated request creation.")
+        for field in ("allow_administrator_request_creation",
+                      "allow_administrator_ocl_request_creation", "allow_administrator_approval"):
+            previous = cint(frappe.db.get_single_value(s.SETTINGS, field))
+            if cint(self.get(field)) != previous and frappe.session.user != "Administrator":
+                s.deny("Only Administrator may configure Administrator IMR creation and approval.")
         group_fields = ("enable_ocl_group_approval",) + s.OCL_GROUP_APPROVER_FIELDS
         for field in group_fields:
             old = frappe.db.get_single_value(s.SETTINGS, field)

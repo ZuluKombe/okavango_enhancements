@@ -91,6 +91,11 @@ def require_role(role, employee=True, company=None, activation=True):
     user = frappe.session.user
     if user in ("Guest", None) or role not in frappe.get_roles(user):
         deny(f"You require the {role} role.")
+    if employee and user == "Administrator" and role == APPROVER and company is not None:
+        if not administrator_approval_enabled(company):
+            deny("Administrator IMR approval is not enabled for this company.")
+        # The built-in Administrator has no Employee; approved_by records the real actor.
+        return None
     if employee:
         record = employee_for(user)
         if company is not None and record.company != company and not ocl_group_role(
@@ -103,33 +108,49 @@ def require_role(role, employee=True, company=None, activation=True):
         deny("An enabled user is required.")
 
 
-def administrator_delegation_enabled():
-    return (
-        frappe.session.user == "Administrator"
-        and bool(cint(frappe.db.get_value("User", "Administrator", "enabled")))
-        and bool(cint(frappe.db.get_single_value(SETTINGS, "allow_administrator_request_creation")))
-    )
+def administrator_enabled(user=None):
+    user = frappe.session.user if user is None else user
+    return user == "Administrator" and bool(cint(frappe.db.get_value("User", user, "enabled")))
 
 
-def require_administrator_delegation():
-    if not administrator_delegation_enabled():
-        deny("Administrator delegated IMR creation is not enabled.")
+def administrator_delegation_enabled(company=None, user=None):
+    if not administrator_enabled(user):
+        return False
+    if company is None:
+        return (administrator_delegation_enabled(COMPANY, user)
+                or administrator_delegation_enabled(OCL, user))
+    if company == COMPANY:
+        return bool(cint(frappe.db.get_single_value(SETTINGS, "allow_administrator_request_creation")))
+    if company == OCL:
+        return bool(cint(frappe.db.get_single_value(SETTINGS, "allow_administrator_ocl_request_creation"))) and ocl_enabled()
+    return False
+
+
+def administrator_approval_enabled(company, user=None):
+    return (company in COMPANIES and administrator_enabled(user)
+            and bool(cint(frappe.db.get_single_value(SETTINGS, "allow_administrator_approval")))
+            and (company != OCL or ocl_enabled()))
+
+
+def require_administrator_delegation(company=None):
+    if not administrator_delegation_enabled(company):
+        deny("Administrator delegated IMR creation is not enabled for this company.")
 
 
 def delegated_employee(employee_name):
-    """Select the real, enabled OFL requester; never manufacture a requester."""
+    """Select the real, enabled requester; never manufacture an Employee."""
     require_administrator_delegation()
     if not employee_name or not isinstance(employee_name, str):
-        frappe.throw("Select the OFL employee on whose behalf you are requesting.")
+        frappe.throw("Select the OFL or OCL employee on whose behalf you are requesting.")
     user = frappe.db.get_value("Employee", employee_name, "user_id")
     if not user or user in ("Administrator", "Guest"):
         deny("The selected employee must have a valid linked user.")
     employee = employee_for(user)
-    if (employee.company != COMPANY or employee.name != employee_name
-            or REQUESTER not in frappe.get_roles(user)):
-        deny("The selected employee must be an active OFL IMR Requester.")
-    if frappe.db.get_value("Department", employee.department, "company") != COMPANY:
-        deny("The selected employee must belong to an OFL department.")
+    require_administrator_delegation(employee.company)
+    if (employee.name != employee_name or REQUESTER not in frappe.get_roles(user)):
+        deny("The selected employee must be an active IMR Requester.")
+    if frappe.db.get_value("Department", employee.department, "company") != employee.company:
+        deny("The selected employee must belong to a department in their company.")
     return employee, user
 
 
@@ -362,8 +383,8 @@ def stock_context(entry, request):
 def create_stock_entry(request):
     company = require_company(request.company)
     require_role(APPROVER, company=company)
-    if request.requested_by == frappe.session.user:
-        deny("Self-approval is prohibited.")
+    if frappe.session.user in (request.requested_by, request.get("created_by")):
+        deny("Self-approval, including approval by the actual creator, is prohibited.")
     if request.workflow_state != APPROVED:
         frappe.throw("Request is not authorised for IMR posting.")
     if company == COMPANY and not cint(frappe.db.get_single_value(SETTINGS, "enabled")):

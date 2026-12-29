@@ -729,9 +729,9 @@ class TestCombinedIMR(unittest.TestCase):
         self.assertFalse(self.s.administrator_delegation_enabled())
         self.assertIs(self.p.has_permission(self.doc(self.s.COMPANY, new=True), "Administrator", "create"), False)
 
-    def test_admin_cannot_delegate_to_valid_ocl_employee(self):
+    def test_admin_cannot_delegate_to_valid_ocl_employee_without_new_flag(self):
         self.f.session.user = "Administrator"
-        self.f.db.get_single_value.side_effect = lambda dt, field: 1
+        self.f.db.get_single_value.side_effect = lambda dt, field: int(field != "allow_administrator_ocl_request_creation")
         get_value = self.f.db.get_value.side_effect
         self.f.db.get_value.side_effect = lambda dt, name, field, **kw: (
             "ocl" if (dt, name, field) == ("Employee", "OCL-EMP", "user_id")
@@ -925,6 +925,137 @@ class TestOCLGroupSettings(unittest.TestCase):
         self.roles["peter"].remove(self.s.APPROVER)
         with self.assertRaisesRegex(ValidationError, "active OFL IMR Approver"):
             doc.validate()
+
+
+class TestAdministratorBothCompanies(unittest.TestCase):
+    get_all = TestOCLMultiCompany.get_all
+    get_value = TestOCLMultiCompany.get_value
+    doc = TestOCLMultiCompany.doc
+
+    def setUp(self):
+        TestOCLMultiCompany.setUp(self)
+        self.f.session.user = "Administrator"
+        self.roles["Administrator"] = [self.s.REQUESTER, self.s.APPROVER, self.s.CANCELLER, self.s.CONFIG]
+        self.admin_flags = {
+            "allow_administrator_request_creation": True,
+            "allow_administrator_ocl_request_creation": True,
+            "allow_administrator_approval": True
+        }
+        old = self.f.db.get_single_value.side_effect
+        self.f.db.get_single_value.side_effect = lambda dt, field: (
+            int(self.admin_flags[field]) if field in self.admin_flags else old(dt, field))
+        old_value = self.f.db.get_value.side_effect
+        self.f.db.get_value.side_effect = lambda dt, name, field, **kw: (
+            {"OFL-EMP": "ofl", "OCL-EMP": "ocl"}.get(name)
+            if dt == "Employee" and field == "user_id" else old_value(dt, name, field, **kw))
+
+    def pending(self, company, creator=None):
+        user = "ocl" if company == self.s.OCL else "ofl"
+        doc = self.doc(company, user)
+        doc["workflow_state"] = self.s.PENDING
+        doc["created_by"] = creator or user
+        return doc
+
+    def test_admin_context_populates_both_companies(self):
+        a = module(HERE / "api.py", frappe=self.f, s=self.s)
+        for employee, user, company, department in (
+                ("OFL-EMP", "ofl", self.s.COMPANY, "OFL-Dept"),
+                ("OCL-EMP", "ocl", self.s.OCL, "OCL-Dept")):
+            context = a.get_request_context(employee)
+            self.assertEqual((context["employee"], context["requested_by"], context["company"], context["department"]),
+                             (employee, user, company, department))
+            self.assertIsNone(self.p.has_permission(self.doc(company, new=True), "Administrator", "create"))
+
+    def test_admin_ocl_only_default_context_and_no_ofl_delegation(self):
+        self.admin_flags["allow_administrator_request_creation"] = False
+        a = module(HERE / "api.py", frappe=self.f, s=self.s)
+        self.assertEqual(a.get_request_context()["company"], self.s.OCL)
+        with self.assertRaises(PermissionDenied):
+            a.get_request_context("OFL-EMP")
+
+    def test_admin_ocl_flag_and_activation_required(self):
+        self.admin_flags["allow_administrator_ocl_request_creation"] = False
+        for toggle in (False, True):
+            self.admin_flags["allow_administrator_ocl_request_creation"] = toggle
+            if toggle:
+                self.enabled = False
+            self.assertIs(self.p.has_permission(self.doc(self.s.OCL, new=True), "Administrator", "create"), False)
+            with self.assertRaises(PermissionDenied):
+                self.s.delegated_employee("OCL-EMP")
+        self.assertEqual(self.s.delegated_employee("OFL-EMP")[1], "ofl")
+
+    def test_admin_actual_creator_immutable_for_ocl(self):
+        class Document:
+            def set(self, field, value):
+                setattr(self, field, value)
+        c = module(CONTROLLER / "internal_material_request.py", frappe=self.f, s=self.s,
+                   Document=Document, nowdate=lambda: "2026-12-29")
+        doc = c.InternalMaterialRequest()
+        doc.company, doc.employee, doc.created_by = self.s.COMPANY, "OCL-EMP", "forged"
+        doc.initialize_request()
+        self.assertEqual((doc.company, doc.employee, doc.owner, doc.requested_by, doc.created_by),
+                         (self.s.OCL, "OCL-EMP", "ocl", "ocl", "Administrator"))
+
+    def test_admin_can_approve_others_both_companies_without_employee(self):
+        for company in self.s.COMPANIES:
+            doc = self.pending(company)
+            self.assertIsNone(self.s.require_role(self.s.APPROVER, company=company))
+            self.assertIsNone(self.p.has_permission(doc, "Administrator", "write"))
+            self.assertIsNone(self.p.has_permission(doc, "Administrator", "submit"))
+
+    def test_admin_approval_requires_independent_flag_and_ocl_activation(self):
+        self.admin_flags["allow_administrator_approval"] = False
+        for company in self.s.COMPANIES:
+            with self.assertRaises(PermissionDenied):
+                self.s.require_role(self.s.APPROVER, company=company)
+            self.assertIs(self.p.has_permission(self.pending(company), "Administrator", "submit"), False)
+        self.admin_flags["allow_administrator_approval"] = True
+        self.enabled = False
+        with self.assertRaises(PermissionDenied):
+            self.s.require_role(self.s.APPROVER, company=self.s.OCL)
+        self.assertIsNone(self.s.require_role(self.s.APPROVER, company=self.s.COMPANY))
+
+    def test_admin_cannot_approve_own_delegated_request_either_company(self):
+        for company in self.s.COMPANIES:
+            doc = self.pending(company, "Administrator")
+            self.assertIs(self.p.has_permission(doc, "Administrator", "submit"), False)
+            self.assertIs(self.p.has_permission(doc, "Administrator", "write"), False)
+            doc["workflow_state"] = self.s.APPROVED
+            with self.assertRaisesRegex(PermissionDenied, "actual creator"):
+                self.s.create_stock_entry(doc)
+            self.f.new_doc.assert_not_called()
+
+    def test_admin_flag_does_not_grant_other_roles_or_companies(self):
+        for role, company in ((self.s.STORES, self.s.OCL), (self.s.REQUESTER, self.s.OCL),
+                              (self.s.APPROVER, "Other Company")):
+            with self.assertRaises(PermissionDenied):
+                self.s.require_role(role, company=company)
+        self.f.session.user = "ofl"
+        with self.assertRaises(PermissionDenied):
+            self.s.require_role(self.s.APPROVER, company=self.s.OCL)
+
+    def test_admin_cannot_delegate_to_disabled_or_wrong_department(self):
+        self.people["ocl"]["department"] = "OFL-Dept"
+        with self.assertRaises(PermissionDenied):
+            self.s.delegated_employee("OCL-EMP")
+        self.people["ocl"]["department"] = "OCL-Dept"
+        self.roles["ocl"] = []
+        with self.assertRaises(PermissionDenied):
+            self.s.delegated_employee("OCL-EMP")
+        self.roles["ocl"] = [self.s.REQUESTER]
+        self.user_enabled = False
+        with self.assertRaises(PermissionDenied):
+            self.s.delegated_employee("OCL-EMP")
+
+    def test_only_admin_can_change_new_settings(self):
+        path = HERE.parent / "okavango_enhancements/doctype/internal_material_request_settings/internal_material_request_settings.py"
+        m = module(path, frappe=self.f, s=self.s, cint=lambda v: int(v or 0), Document=Row)
+        self.f.session.user = "monitor"
+        for field in ("allow_administrator_ocl_request_creation", "allow_administrator_approval"):
+            doc = m.InternalMaterialRequestSettings(**self.admin_flags)
+            doc[field] = False
+            with self.assertRaisesRegex(PermissionDenied, "Only Administrator"):
+                doc.validate()
 
 
 if __name__ == "__main__":

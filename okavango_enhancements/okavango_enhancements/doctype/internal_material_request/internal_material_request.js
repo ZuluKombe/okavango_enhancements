@@ -8,7 +8,7 @@ frappe.ui.form.on("Internal Material Request", {
 
     setup(frm) {
         frm.set_query("employee", () => ({
-            filters: {company: "Okavango Foods Limited", status: "Active"}
+            filters: {company: ["in", ["Okavango Foods Limited", "Okavango Catering Limited"]], status: "Active"}
         }));
         frm.set_query("request_purpose", () => ({
             query: IMR_API + ".get_available_request_purposes"
@@ -121,7 +121,7 @@ frappe.ui.form.on("Internal Material Request", {
             "rejection_reason",
             "read_only",
             !(
-                pending && user !== "Administrator" &&
+                pending &&
                 roles.includes("IMR Approver") &&
                 frm.doc.requested_by !== user && frm.doc.created_by !== user
             )
