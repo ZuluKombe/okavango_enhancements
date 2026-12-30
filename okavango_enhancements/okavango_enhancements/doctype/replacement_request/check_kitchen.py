@@ -47,7 +47,7 @@ class Kitchen(unittest.TestCase):
                          replacement_item=c, replacement_qty=25 if i<2 else 0)
                      for i,c in enumerate(["FG-PAS-260","FG-PAS-268",None])]
         f.db = Row(sql=Mock(side_effect=lambda q,*a,**k: self.direct_ledger() if "tabStock Ledger Entry" in q else ([("Ordered",)] if "custom_order_status" in q else ([Row(actual_qty=10000, valuation_rate=3, stock_value=30000)] if "tabBin" in q else []))), exists=Mock(return_value=False),
-            get_value=lambda dt,*a,**kw: {"UOM":1,"Stock Entry Type":"Repack","Sales Invoice":1,"Bin":3}[dt])
+            get_value=lambda dt,*a,**kw: {"UOM":1,"Stock Entry Type":"Repack","Sales Invoice":1,"Replacement Request":self.req.sales_invoice,"Bin":3}[dt])
         f.get_cached_doc = lambda dt,c: Row(stock_uom="Nos", disabled=0, has_variants=0,
             is_stock_item=1,item_name=c,description=c, cost_center="CC",stock_adjustment_account="GL")
         f.get_meta = lambda dt:Row(has_field=lambda k: True)
@@ -65,6 +65,39 @@ class Kitchen(unittest.TestCase):
     def direct_ledger(self):
         return [Row(voucher_detail_no=r.name, item_code=r.item_code, warehouse=r.warehouse,
                     actual_qty=-r.stock_qty) for r in self.inv.items]
+
+    def test_submission_locks_invoice_before_framework_save(self):
+        events = []
+        req = rr.ReplacementRequest(docstatus=1, sales_invoice="SI")
+        original_invoice_doc = rr.invoice_doc
+        rr.invoice_doc = lambda name, lock=False: events.append(("invoice", name, lock))
+        Row._save = lambda self, *a, **kw: events.append(("framework",))
+        try:
+            req._save()
+            self.assertEqual(events, [("invoice", "SI", True), ("framework",)])
+            events.clear()
+            req.docstatus = 0
+            req._save()
+            self.assertEqual(events, [("framework",)])
+        finally:
+            rr.invoice_doc = original_invoice_doc
+            del Row._save
+
+    def test_repack_guard_locks_invoice_before_request(self):
+        events = []
+        rr.create_repack(self.req)
+        old_get_value, old_get_doc = f.db.get_value, f.get_doc
+        def get_value(dt, *a, **kw):
+            if kw.get("for_update"):
+                events.append(dt)
+            return old_get_value(dt, *a, **kw)
+        def get_doc(dt, *a, **kw):
+            if kw.get("for_update"):
+                events.append(dt)
+            return old_get_doc(dt, *a, **kw)
+        f.db.get_value, f.get_doc = get_value, get_doc
+        rr.guard_repack(self.d, "after_insert")
+        self.assertEqual(events[:2], ["Sales Invoice", "Replacement Request"])
 
     def test_replacement_uom_derived_without_client_value(self):
         self.rows[0].replacement_uom = None

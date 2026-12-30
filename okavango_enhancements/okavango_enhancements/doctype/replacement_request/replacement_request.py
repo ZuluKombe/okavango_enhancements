@@ -419,6 +419,14 @@ def create_repack(req):
 
 
 class ReplacementRequest(Document):
+    def _save(self, *args, **kwargs):
+        # Frappe locks the request row during check_if_latest, before validate.
+        # Serialize submissions on the invoice first so another submission
+        # cannot hold its own request row while waiting for the invoice lock.
+        if self.docstatus == 1:
+            invoice_doc(self.sales_invoice, lock=True)
+        return super()._save(*args, **kwargs)
+
     def validate(self):
         inv = invoice_doc(self.sales_invoice, lock=self.docstatus == 1)
         self.company = inv.company
@@ -549,8 +557,15 @@ def guard_repack(doc, method=None):
     require(not doc.is_new(), "Create linked Repacks through Kitchen requests only.")
     if method in ("on_trash", "before_cancel"):
         return
+    # Use the same parent-first lock order as request submission. The
+    # submitted request's invoice link is immutable; check it again after
+    # locking to fail closed if the initial read was stale.
+    invoice_name = frappe.db.get_value(REQUEST, ref, "sales_invoice")
+    require(invoice_name, "Invalid or inactive Kitchen request.")
+    require(frappe.db.get_value("Sales Invoice", invoice_name, "docstatus", for_update=True) == 1,
+            "Invoice is no longer submitted.")
     req = frappe.get_doc(REQUEST, ref, for_update=True)
-    require(req.docstatus == 1 and req.repack_entry == doc.name and req.company == doc.company,
+    require(req.sales_invoice == invoice_name and req.docstatus == 1 and req.repack_entry == doc.name and req.company == doc.company,
             "Invalid or inactive Kitchen request.")
     if method == "validate":
         reconcile_pairs(doc, req)
