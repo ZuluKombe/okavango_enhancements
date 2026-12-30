@@ -8,6 +8,7 @@
     "company",
     "request_date",
     "requested_by",
+    "created_by",
     "employee",
     "employee_name",
     "department",
@@ -80,6 +81,15 @@
       "reqd": 1,
       "in_list_view": 1,
       "search_index": 1
+    },
+    {
+      "fieldname": "created_by",
+      "label": "Created By (Actual User)",
+      "fieldtype": "Link",
+      "options": "User",
+      "read_only": 1,
+      "no_copy": 1,
+      "description": "Actual creating user. Requested By identifies the represented employee. Blank on legacy requests."
     },
     {
       "fieldname": "employee",

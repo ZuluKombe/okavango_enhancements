@@ -13,12 +13,17 @@ from .notifications import notify
 
 
 @frappe.whitelist()
-def get_request_context():
-    employee = s.require_role(s.REQUESTER)
+def get_request_context(employee_name=None):
+    if frappe.session.user == "Administrator" and not employee_name:
+        s.require_administrator_delegation()
+        company = s.COMPANY if s.administrator_delegation_enabled(s.COMPANY) else s.OCL
+        return dict(company=company, requested_by=None, employee=None,
+                    employee_name=None, department=None)
+    employee, requester = s.draft_requester(employee_name)
 
     return dict(
-        company=s.COMPANY,
-        requested_by=frappe.session.user,
+        company=employee.company,
+        requested_by=requester,
         employee=employee.name,
         employee_name=employee.employee_name,
         department=employee.department
@@ -35,7 +40,10 @@ def get_available_request_purposes(
     page_len,
     filters=None
 ):
-    s.require_role(s.REQUESTER)
+    if frappe.session.user == "Administrator":
+        s.require_administrator_delegation()
+    else:
+        s.require_role(s.REQUESTER)
 
     if doctype != s.PURPOSE_MASTER:
         frappe.throw("Invalid request purpose search.")
@@ -60,14 +68,21 @@ def get_available_request_purposes(
 
 
 @frappe.whitelist()
-def get_item_defaults(item_code):
-    s.require_role(s.REQUESTER)
+def get_item_defaults(item_code, employee_name=None):
+    employee, requester = s.draft_requester(employee_name)
 
     item = s.eligible_item(
         item_code,
-        frappe.session.user
+        requester
     )
 
+    if employee.company == s.OCL:
+        defaults = [r for r in item.item_defaults if r.company == employee.company]
+        if len(defaults) != 1 or not defaults[0].default_warehouse:
+            frappe.throw("Configure an OCL default warehouse for this item.")
+        warehouse = frappe.get_doc("Warehouse", defaults[0].default_warehouse)
+        if warehouse.company != employee.company or cint(warehouse.is_group) or cint(warehouse.disabled):
+            frappe.throw("Invalid OCL default warehouse.")
     return dict(
         item_code=item.name,
         item_name=item.item_name,
@@ -95,7 +110,7 @@ def locked_approved(name):
     doc.check_permission("read")
 
     if (
-        doc.company != s.COMPANY
+        doc.company not in s.COMPANIES
         or doc.docstatus != 1
         or doc.workflow_state != s.APPROVED
     ):
@@ -112,7 +127,7 @@ def locked_approved(name):
     if (
         entry.docstatus != 1
         or entry.get(s.REFERENCE) != doc.name
-        or entry.company != s.COMPANY
+        or entry.company != doc.company
     ):
         frappe.throw(
             "Linked Stock Entry is invalid."
@@ -166,13 +181,14 @@ def picking_rows(entry):
 
 @frappe.whitelist()
 def get_picking_list(name):
-    s.require_role(s.STORES)
+    s.require_role(s.STORES, activation=False)
 
     doc = frappe.get_doc(s.IMR, name)
+    s.require_role(s.STORES, company=doc.company, activation=False)
     doc.check_permission("read")
 
     if (
-        doc.company != s.COMPANY
+        doc.company not in s.COMPANIES
         or doc.docstatus != 1
         or doc.workflow_state != s.APPROVED
     ):
@@ -186,6 +202,7 @@ def get_picking_list(name):
     if (
         entry.docstatus != 1
         or entry.get(s.REFERENCE) != doc.name
+        or entry.company != doc.company
     ):
         frappe.throw(
             "Invalid generated Stock Entry."
@@ -196,9 +213,10 @@ def get_picking_list(name):
 
 @frappe.whitelist(methods=["POST"])
 def confirm_issue(name, remarks):
-    s.require_role(s.STORES)
+    s.require_role(s.STORES, activation=False)
 
     doc, entry = locked_approved(name)
+    s.require_role(s.STORES, company=doc.company, activation=False)
 
     if doc.fulfilment_status != "Awaiting Physical Issue":
         frappe.throw(
@@ -255,9 +273,10 @@ def confirm_issue(name, remarks):
 
 @frappe.whitelist(methods=["POST"])
 def acknowledge_receipt(name, remarks=None):
-    s.require_role(s.REQUESTER)
+    s.require_role(s.REQUESTER, activation=False)
 
     doc, entry = locked_approved(name)
+    s.require_role(s.REQUESTER, company=doc.company, activation=False)
 
     if doc.requested_by != frappe.session.user:
         s.deny(

@@ -22,7 +22,7 @@ PROTECTED = (
     "expense_account", "cost_center",
     "fulfilment_status", "issued_by", "issued_on",
     "issue_remarks", "received_by", "received_on",
-    "receipt_remarks", "cancelled_by", "cancelled_on"
+    "receipt_remarks", "cancelled_by", "cancelled_on", "created_by"
 )
 
 
@@ -98,11 +98,13 @@ class InternalMaterialRequest(Document):
         self.initialize_request()
 
     def initialize_request(self):
-        employee = s.require_role(s.REQUESTER)
+        employee, requester = s.draft_requester(self.employee)
 
-        self.company = s.COMPANY
-        self.owner = frappe.session.user
-        self.requested_by = frappe.session.user
+        self.company = employee.company
+        # Native if_owner/workflow permissions belong to the represented requester.
+        # The immutable created_by field independently records the actual actor.
+        self.owner = requester
+        self.requested_by = requester
         self.request_date = nowdate()
         self.employee = employee.name
         self.employee_name = employee.employee_name
@@ -112,6 +114,7 @@ class InternalMaterialRequest(Document):
         for field in PROTECTED[6:]:
             self.set(field, None)
 
+        self.created_by = frappe.session.user
         self.fulfilment_status = "Not Applicable"
         self.total_issue_cost = 0
         self.rejection_reason = None
@@ -124,8 +127,7 @@ class InternalMaterialRequest(Document):
             lock_previous(self)
 
     def validate(self):
-        if self.company != s.COMPANY:
-            frappe.throw("Invalid company.")
+        s.require_company(self.company)
 
         s.validate_request_purpose(
             self.request_purpose,
@@ -172,10 +174,13 @@ class InternalMaterialRequest(Document):
         current = self.workflow_state
 
         if previous == s.DRAFT:
-            employee = s.require_role(s.REQUESTER)
+            employee, requester = s.draft_requester(
+                old.employee, old.requested_by, old.created_by
+            )
 
             if (
-                actor != old.requested_by
+                requester != old.requested_by
+                or employee.company != self.company
                 or employee.name != self.employee
                 or employee.department != self.department
             ):
@@ -193,17 +198,21 @@ class InternalMaterialRequest(Document):
             self.populate_items()
 
             if current == s.PENDING:
+                if self.company == s.OCL and frappe.db.get_value(
+                    "Workflow", {"document_type": s.IMR, "is_active": 1}, "send_email_alert"
+                ):
+                    frappe.throw("Native IMR workflow emails must be disabled for OCL.")
                 s.account_mapping(
                     self.request_purpose,
-                    self.department
+                    self.department, company=self.company
                 )
 
                 self.pending_on = now_datetime()
 
         elif previous == s.PENDING:
-            s.require_role(s.APPROVER)
+            s.require_role(s.APPROVER, company=self.company)
 
-            if actor == old.requested_by:
+            if actor in (old.requested_by, old.created_by):
                 s.deny(
                     "Self-approval and self-rejection are prohibited."
                 )
@@ -250,7 +259,7 @@ class InternalMaterialRequest(Document):
                 row.item_code,
                 row.uom,
                 row.qty,
-                self.requested_by
+                self.requested_by, company=self.company
             )
 
             row.item_name = line.item_name
@@ -259,7 +268,7 @@ class InternalMaterialRequest(Document):
             row.stock_qty = line.stock_qty
 
     def before_submit(self):
-        s.require_role(s.APPROVER)
+        s.require_role(s.APPROVER, company=self.company)
 
         old = lock_previous(self)
 
@@ -272,7 +281,7 @@ class InternalMaterialRequest(Document):
                 "Request is not eligible for approval."
             )
 
-        if self.requested_by == frappe.session.user or self.stock_entry:
+        if frappe.session.user in (self.requested_by, self.created_by) or self.stock_entry:
             s.deny(
                 "Self-approval or repeated posting is prohibited."
             )
@@ -280,7 +289,8 @@ class InternalMaterialRequest(Document):
         employee = s.employee_for(self.requested_by)
 
         if (
-            employee.name != self.employee
+            employee.company != self.company
+            or employee.name != self.employee
             or employee.department != self.department
         ):
             frappe.throw(
@@ -308,7 +318,8 @@ class InternalMaterialRequest(Document):
     def before_update_after_submit(self):
         s.require_role(
             s.CANCELLER,
-            employee=(frappe.session.user != "Administrator")
+            employee=(frappe.session.user != "Administrator"),
+            company=self.company, activation=False
         )
         if not frappe.db.get_value(
             "User", frappe.session.user, "enabled"
@@ -338,7 +349,8 @@ class InternalMaterialRequest(Document):
     def before_cancel(self):
         s.require_role(
             s.CANCELLER,
-            employee=(frappe.session.user != "Administrator")
+            employee=(frappe.session.user != "Administrator"),
+            company=self.company, activation=False
         )
         if not frappe.db.get_value(
             "User", frappe.session.user, "enabled"
@@ -388,7 +400,7 @@ class InternalMaterialRequest(Document):
 
         if (
             entry.get(s.REFERENCE) != self.name
-            or entry.company != s.COMPANY
+            or entry.company != self.company
             or entry.docstatus != 1
         ):
             frappe.throw(

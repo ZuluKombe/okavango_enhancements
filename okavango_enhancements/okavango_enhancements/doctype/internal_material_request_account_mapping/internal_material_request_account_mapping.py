@@ -23,7 +23,7 @@ class InternalMaterialRequestAccountMapping(Document):
     def validate(self):
         s.require_role(s.CONFIG, employee=False)
 
-        if self.company != s.COMPANY:
+        if self.company not in s.COMPANIES:
             frappe.throw("Invalid IMR mapping company.")
 
         s.validate_request_purpose(
@@ -40,7 +40,7 @@ class InternalMaterialRequestAccountMapping(Document):
             "Department",
             self.department,
             "company"
-        ) not in (s.COMPANY, None, ""):
+        ) not in ((self.company, None, "") if self.company == s.COMPANY else (self.company,)):
             frappe.throw(
                 "The department belongs to another company."
             )
@@ -61,7 +61,7 @@ class InternalMaterialRequestAccountMapping(Document):
 
         s.validate_account(
             self.expense_account,
-            self.cost_center
+            self.cost_center, company=self.company
         )
 
     def on_trash(self):
