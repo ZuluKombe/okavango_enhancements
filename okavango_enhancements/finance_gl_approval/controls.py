@@ -236,8 +236,17 @@ def _verify_expense_source(doc, previous=None):
 
 def _require_approver(doc=None):
     user = frappe.session.user
-    if not is_authorized_approver(user):
-        frappe.throw(_("Only the named COO or CEO may approve this ledger posting."), frappe.PermissionError)
+    # Administrator is explicitly authorised for JE/PE only, with the
+    # dedicated role and the same site and separation-of-duties checks.
+    _require_site()
+    admin_ledger_approver = (
+        user == "Administrator"
+        and doc is not None
+        and doc.doctype in CONTROLLED_DOCTYPES
+        and APPROVER_ROLE in frappe.get_roles(user)
+    )
+    if not admin_ledger_approver and not is_authorized_approver(user):
+        frappe.throw(_("Only an authorised executive or Administrator may approve this ledger posting."), frappe.PermissionError)
     if doc and user in (doc.owner, doc.get("custom_gl_prepared_by")):
         frappe.throw(_("You cannot approve a transaction you prepared or created."), frappe.PermissionError)
 
