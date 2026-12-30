@@ -1,4 +1,4 @@
-"""Staging-gated, native Lending + executive-approved funding Journal Entry.
+"""Site-authorized, native Lending + executive-approved funding Journal Entry.
 
 Never initiate a real bank transfer. No direct GL inserts or explicit commits.
 Both vouchers post or roll back in the same request transaction.
@@ -27,25 +27,85 @@ def deny(message):
     frappe.throw(message, frappe.PermissionError)
 
 
-def settings():
+def supported_site():
+    """Reuse the existing finance site's authorization, never a request hostname.
+
+    Staging retains its original site gate. Other sites must already have the
+    independently authorized legacy executive GL policy; this feature cannot
+    configure or override that policy.
+    """
+    site = frappe.local.site
+    return bool(site and (site == SITE or (
+        cint(frappe.conf.get("okavango_finance_gl_approval_enabled", 0)) == 1
+        and frappe.conf.get("okavango_finance_gl_approval_authorized_site") == site
+    )))
+
+
+def binding_matches(s):
+    bound = s.get("authorized_site")
+    # Preserve the existing explicitly enabled V1 staging setting on upgrade.
+    # A blank or staging-bound value can NEVER activate a different site.
+    site = frappe.local.site
+    return bool(site and (bound == site or (not bound and site == SITE)))
+
+
+def site_bound(s):
+    return supported_site() and binding_matches(s)
+
+
+def configured_settings():
+    # Keep routing restrictions while the central GL policy is temporarily
+    # unavailable, but never apply another site's copied configuration.
     if not frappe.db.exists("DocType", SETTINGS):
         return None
     s = frappe.get_single(SETTINGS)
-    return s if cint(s.enabled) else None
+    return s if cint(s.enabled) == 1 and binding_matches(s) else None
+
+
+def settings():
+    return configured_settings() if supported_site() else None
 
 
 def require_config():
     s = settings()
-    if not s or frappe.local.site != SITE:
-        deny("Cross-company loan funding is disabled or this is not the authorised staging site.")
+    if not s or not site_bound(s):
+        deny("Cross-company loan funding is disabled or this site is not authorized.")
     if not resolver_ready():
         deny("Managed salary advance resolver is not installed.")
+    gl = require_gl_policy()
+    gl._require_site()
     return s
 
 
+def validate_settings(doc):
+    """Administrator-only configuration; no implicit activation or settings writes."""
+    if frappe.session.user != "Administrator":
+        deny("Administrator required.")
+    bound = doc.get("authorized_site")
+    if bound and (not supported_site() or bound != frappe.local.site):
+        # Allow a copied database to be disabled/cleared, never activated.
+        deny("Enter the actual authorized server site, or clear the site binding.")
+    if cint(doc.get("enabled")) != 1:
+        return
+    if not supported_site() or bound != frappe.local.site:
+        deny("Explicit authorization for the current server site is required.")
+    require_account_shape(doc.get("due_to_account"), OWNER, "Liability")
+    require_account_shape(doc.get("due_from_account"), FUNDER, "Asset")
+    if not resolver_ready():
+        frappe.throw("Prepare the existing salary advance resolver first.")
+    gl = require_gl_policy()
+    gl._require_site()
+    gl._approver_users()
+
+
 def resolver_ready():
-    source = frappe.db.get_value("Server Script", RESOLVER, ["script", "disabled"], as_dict=True)
-    return bool(source and not source.disabled and source.script.startswith(MARKER + "\n"))
+    source = frappe.db.get_value("Server Script", RESOLVER,
+        ["script", "disabled", "reference_doctype", "doctype_event"], as_dict=True)
+    prefix = MARKER + '\nif not doc.get("custom_cross_company_funding_journal"):\n'
+    return bool(source and not source.disabled
+                and source.reference_doctype == "Loan Disbursement"
+                and source.doctype_event == "Before Validate"
+                and isinstance(source.script, str) and source.script.startswith(prefix))
 
 
 def ledger(name):
@@ -155,14 +215,14 @@ def expected(loan, mode, s):
 @frappe.whitelist(methods=["GET"])
 def staging_readiness(loan_name, mode_of_payment):
     """Read-only deployment smoke test; never posts, locks or changes a record."""
-    if frappe.session.user != "Administrator" or frappe.local.site != SITE:
-        deny("Administrator on staging required.")
+    if frappe.session.user != "Administrator" or not supported_site():
+        deny("Administrator on an authorized site required.")
     s = require_config()
     loan, app = loan_and_application(loan_name)
     product = resolve_approved_product(loan, app)
     moves = expected(loan, mode_of_payment, s)
     return {
-        "version": "1.0.5",
+        "version": "1.1.0",
         "product": product.name,
         "legacy_product_mapping": not bool(loan.get("loan_product") and app.get("loan_product")),
         "active_funding_journal_exists": bool(existing_funding(loan.name)),
@@ -408,10 +468,26 @@ def guard_disbursement(doc, method=None):
         return
     # Only enabled OCL employee salary advances are routed to OFL. Legacy
     # submitted loan disbursements remain untouched.
-    if settings() and doc.against_loan:
-        loan = frappe.db.get_value("Loan", doc.against_loan, ["company", "applicant_type", "repay_from_salary"], as_dict=True)
-        if loan and loan.company == OWNER and loan.applicant_type == "Employee" and loan.repay_from_salary:
-            deny("Use the OFL-funded payment journal for OCL employee salary advances.")
+    if not doc.against_loan:
+        return
+    # Enforce the route even if the central policy temporarily stops posting.
+    active = configured_settings()
+    has_link = frappe.get_meta("Journal Entry").has_field(JE_LOAN)
+    if not active and not has_link:
+        return
+    loan = frappe.db.get_value("Loan", doc.against_loan,
+        ["company", "applicant_type", "repay_from_salary"], as_dict=True)
+    if not loan or loan.company != OWNER or loan.applicant_type != "Employee" or not loan.repay_from_salary:
+        return
+    if active:
+        deny("Use the OFL-funded payment journal for OCL employee salary advances.")
+    # Pausing new funding must not let a pending or submitted managed journal
+    # be bypassed by a direct native disbursement. Use the same loan lock and
+    # current read as managed funding to avoid stale transaction snapshots.
+    if has_link:
+        lock_loan(doc.against_loan)
+        if existing_funding(doc.against_loan, current=True):
+            deny("An active managed funding journal exists for this loan.")
 
 
 def protect_managed_journal(doc, method=None):

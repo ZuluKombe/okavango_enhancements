@@ -94,6 +94,42 @@ class InstallTest(unittest.TestCase):
         compile(wrapped, "<resolver>", "exec")
         self.assertEqual(install.wrap_legacy_resolver(wrapped), wrapped)
 
+    def test_resolver_preparation_denied_for_non_admin_or_unknown_site(self):
+        for user, supported in (("finance@example.invalid", True), ("Administrator", False)):
+            self.f.session.user = user
+            with patch.object(install, "supported_site", return_value=supported):
+                with self.assertRaises(InstallRejected):
+                    install.prepare_resolver()
+        self.f.get_doc.assert_not_called()
+
+    def test_resolver_preparation_denied_for_active_route(self):
+        self.f.session.user = "Administrator"
+        with patch.object(install, "supported_site", return_value=True), \
+             patch.object(install, "configured_settings", return_value={"enabled": 1}):
+            with self.assertRaises(InstallRejected):
+                install.prepare_resolver()
+        self.f.get_doc.assert_not_called()
+
+    def test_authorized_site_resolver_wrap_changes_only_script(self):
+        self.f.session.user = "Administrator"
+        doc = self.f.get_doc.return_value
+        doc.disabled = 0
+        doc.reference_doctype = "Loan Disbursement"
+        doc.doctype_event = "Before Validate"
+        original = ('if doc.against_loan:\n'
+                    '    loan.company\n'
+                    '    "Mode of Payment Account"\n'
+                    '    "custom_salary_advance_loan_product"\n'
+                    '    doc.disbursement_account = None\n')
+        doc.script = original
+        with patch.object(install, "supported_site", return_value=True), \
+             patch.object(install, "configured_settings", return_value=None):
+            install.prepare_resolver()
+            self.assertEqual(doc.script, install.wrap_legacy_resolver(original))
+            install.prepare_resolver()
+        doc.save.assert_called_once_with()
+        self.f.db.set_value.assert_not_called()
+
     def test_unknown_resolver_refused(self):
         with self.assertRaises(ValueError):
             install.wrap_legacy_resolver("print('unrecognised')")

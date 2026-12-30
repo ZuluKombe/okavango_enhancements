@@ -1,6 +1,6 @@
 # Cross-company employee loan V1 — diagnostic gate
 
-Status: branch implementation published; disabled by default and hard-locked to staging. Local unit tests passed; native Frappe integration, security and full app regression tests are outstanding. Do not merge or deploy to production.
+Status: original V1 staging diagnostic. For V1.1.0 site authorization, migration and remaining release validation, see [Production compatibility](PRODUCTION_COMPATIBILITY.md). Do not merge or deploy to production.
 
 ## Read-only staging diagnostic
 

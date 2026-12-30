@@ -45,6 +45,7 @@ class ControlsTest(unittest.TestCase):
         self.f.throw.side_effect = lambda msg, *a: (_ for _ in ()).throw(Rejected(msg))
         self.f.session.user = "finance@example.invalid"
         self.f.local.site = controls.SITE
+        self.f.conf = {}
         self.f.get_roles.return_value = ["Salary Advance Finance"]
         self.f.db.exists.return_value = False
         self.patch = patch.object(controls, "frappe", self.f)
@@ -219,7 +220,7 @@ class ControlsTest(unittest.TestCase):
         with patch.object(controls, "require_config", return_value=Doc()), \
              patch.object(controls, "expected", return_value=self.moves):
             result = controls.staging_readiness(loan.name, "Airtel")
-        self.assertEqual(result["version"], "1.0.5")
+        self.assertEqual(result["version"], "1.1.0")
         self.assertEqual(result["product"], product.name)
         self.assertTrue(result["legacy_product_mapping"])
         self.assertFalse(result["active_funding_journal_exists"])
@@ -282,6 +283,156 @@ class ControlsTest(unittest.TestCase):
              patch.object(controls, "resolver_ready", return_value=False), self.assertRaises(Rejected):
             controls.require_config()
 
+    def production(self):
+        # Actual live runtime identity will be verified during readiness.
+        site = "production.example.invalid"
+        self.f.local.site = site
+        self.f.conf = {
+            "okavango_finance_gl_approval_enabled": 1,
+            "okavango_finance_gl_approval_authorized_site": site,
+        }
+        self.f.db.exists.return_value = True
+        return site
+
+    def test_production_requires_explicit_matching_binding(self):
+        site = self.production()
+        for binding in (None, "", controls.SITE, "other.invalid"):
+            self.f.get_single.return_value = Doc(enabled=1, authorized_site=binding)
+            self.assertIsNone(controls.settings())
+        cfg = Doc(enabled=1, authorized_site=site)
+        self.f.get_single.return_value = cfg
+        self.assertIs(controls.settings(), cfg)
+
+    def test_production_default_disabled(self):
+        site = self.production()
+        self.f.get_single.return_value = Doc(enabled=0, authorized_site=site)
+        self.assertIsNone(controls.settings())
+
+    def test_copied_configuration_on_unknown_site_is_inactive(self):
+        site = self.production()
+        self.f.local.site = "clone.invalid"
+        self.f.get_single.return_value = Doc(enabled=1, authorized_site=site)
+        self.assertIsNone(controls.settings())
+        # Renaming the singleton alone cannot authorize a clone.
+        self.f.get_single.return_value = Doc(enabled=1, authorized_site="clone.invalid")
+        self.assertIsNone(controls.settings())
+
+    def test_legacy_stage_config_compatibility_no_production_fallback(self):
+        self.f.db.exists.return_value = True
+        cfg = Doc(enabled=1)
+        self.f.get_single.return_value = cfg
+        self.assertIs(controls.settings(), cfg)
+        self.production()
+        self.assertIsNone(controls.settings())
+
+    def test_production_cannot_use_disabled_gl_policy(self):
+        site = self.production()
+        self.f.conf["okavango_finance_gl_approval_enabled"] = 0
+        self.f.get_single.return_value = Doc(enabled=1, authorized_site=site)
+        self.assertIsNone(controls.settings())
+
+    def test_configured_route_still_blocks_direct_post_when_gl_disabled(self):
+        site = self.production()
+        self.f.conf["okavango_finance_gl_approval_enabled"] = 0
+        self.f.get_single.return_value = Doc(enabled=1, authorized_site=site)
+        self.f.db.get_value.return_value = Doc(company=controls.OWNER, applicant_type="Employee", repay_from_salary=1)
+        self.assertIsNone(controls.settings())
+        with self.assertRaisesRegex(Rejected, "OFL-funded"):
+            controls.guard_disbursement(Doc(against_loan="loan"))
+
+    def test_authorized_production_requires_central_gate(self):
+        site = self.production()
+        cfg = Doc(enabled=1, authorized_site=site)
+        self.f.get_single.return_value = cfg
+        gl = Mock()
+        with patch.object(controls, "resolver_ready", return_value=True), \
+             patch.object(controls, "require_gl_policy", return_value=gl):
+            self.assertIs(controls.require_config(), cfg)
+            gl._require_site.assert_called_once_with()
+            gl._require_site.side_effect = Rejected("GL site denied")
+            with self.assertRaisesRegex(Rejected, "GL site denied"):
+                controls.require_config()
+
+    def test_settings_non_admin_cannot_enable_or_disable(self):
+        site = self.production()
+        for enabled in (0, 1):
+            with self.assertRaises(Rejected):
+                controls.validate_settings(Doc(enabled=enabled, authorized_site=site))
+
+    def test_admin_settings_require_explicit_current_site_and_resolver(self):
+        site = self.production()
+        self.f.session.user = "Administrator"
+        with patch.object(controls, "require_account_shape") as shape, \
+             patch.object(controls, "resolver_ready", return_value=False):
+            for binding in (None, controls.SITE, "other.invalid"):
+                with self.assertRaises(Rejected):
+                    controls.validate_settings(Doc(enabled=1, authorized_site=binding))
+            shape.assert_not_called()
+            with self.assertRaisesRegex(Rejected, "Prepare"):
+                controls.validate_settings(Doc(enabled=1, authorized_site=site))
+
+    def test_admin_settings_validate_accounts_and_existing_gl_policy(self):
+        site = self.production()
+        self.f.session.user = "Administrator"
+        gl = Mock()
+        with patch.object(controls, "require_account_shape") as shape, \
+             patch.object(controls, "resolver_ready", return_value=True), \
+             patch.object(controls, "require_gl_policy", return_value=gl):
+            controls.validate_settings(Doc(enabled=1, authorized_site=site,
+                                           due_to_account="Due To", due_from_account="Due From"))
+            self.assertEqual(shape.call_count, 2)
+            shape.assert_any_call("Due To", controls.OWNER, "Liability")
+            shape.assert_any_call("Due From", controls.FUNDER, "Asset")
+            gl._require_site.assert_called_once()
+            gl._approver_users.assert_called_once()
+        self.f.db.set_value.assert_not_called()
+
+    def test_admin_can_disable_and_clear_copied_binding(self):
+        self.production()
+        self.f.session.user = "Administrator"
+        self.f.local.site = "clone.invalid"
+        controls.validate_settings(Doc(enabled=0, authorized_site=""))
+        self.f.db.set_value.assert_not_called()
+
+    def test_pending_managed_funding_blocks_native_bypass_when_disabled(self):
+        self.f.db.get_value.return_value = Doc(company=controls.OWNER, applicant_type="Employee", repay_from_salary=1)
+        with patch.object(controls, "configured_settings", return_value=None), \
+             patch.object(controls, "lock_loan") as lock, \
+             patch.object(controls, "existing_funding", return_value="JE-PENDING") as existing:
+            with self.assertRaisesRegex(Rejected, "active managed funding"):
+                controls.guard_disbursement(Doc(against_loan="loan"))
+            lock.assert_called_once_with("loan")
+            existing.assert_called_once_with("loan", current=True)
+
+    def test_paused_unmanaged_oc_advance_remains_native(self):
+        self.f.db.get_value.return_value = Doc(company=controls.OWNER, applicant_type="Employee", repay_from_salary=1)
+        with patch.object(controls, "configured_settings", return_value=None), \
+             patch.object(controls, "lock_loan"), \
+             patch.object(controls, "existing_funding", return_value=None):
+            controls.guard_disbursement(Doc(against_loan="loan"))
+        self.f.throw.assert_not_called()
+
+    def test_cancellation_policy_remains_available_when_funding_paused(self):
+        gl = Mock()
+        doc = Doc(doctype="Journal Entry", workflow_state="Cancelled")
+        with patch.object(controls, "settings", return_value=None), \
+             patch.object(controls, "require_gl_policy", return_value=gl), \
+             patch.object(controls, "require_config") as funding_gate:
+            controls.require_funding_cancellation(doc)
+            gl.before_cancel.assert_called_once_with(doc)
+            funding_gate.assert_not_called()
+
+    def test_resolver_requires_exact_wrapper_and_event(self):
+        script = controls.MARKER + '\nif not doc.get("custom_cross_company_funding_journal"):\n    pass\n'
+        source = Doc(script=script, disabled=0, reference_doctype="Loan Disbursement",
+                     doctype_event="Before Validate")
+        self.f.db.get_value.return_value = source
+        self.assertTrue(controls.resolver_ready())
+        for key, value in (("script", controls.MARKER + "\npass"), ("disabled", 1),
+                           ("reference_doctype", "Journal Entry"), ("doctype_event", "After Submit")):
+            self.f.db.get_value.return_value = Doc(source, **{key: value})
+            self.assertFalse(controls.resolver_ready())
+
     def test_api_forged_journal(self):
         with self.assertRaises(Rejected):
             controls.guard_journal(Doc(new=True, custom_cross_company_loan="loan"))
@@ -305,17 +456,17 @@ class ControlsTest(unittest.TestCase):
 
     def test_enabled_oc_employee_direct_disbursement_blocked(self):
         self.f.db.get_value.return_value = Doc(company=controls.OWNER, applicant_type="Employee", repay_from_salary=1)
-        with patch.object(controls, "settings", return_value=Doc(enabled=1)), self.assertRaises(Rejected):
+        with patch.object(controls, "configured_settings", return_value=Doc(enabled=1)), self.assertRaises(Rejected):
             controls.guard_disbursement(Doc(against_loan="loan"))
 
     def test_disabled_legacy_disbursement_untouched(self):
-        with patch.object(controls, "settings", return_value=None):
+        with patch.object(controls, "configured_settings", return_value=None):
             controls.guard_disbursement(Doc(against_loan="loan"))
         self.f.throw.assert_not_called()
 
     def test_ofl_disbursement_untouched(self):
         self.f.db.get_value.return_value = Doc(company=controls.FUNDER, applicant_type="Employee", repay_from_salary=1)
-        with patch.object(controls, "settings", return_value=Doc(enabled=1)):
+        with patch.object(controls, "configured_settings", return_value=Doc(enabled=1)):
             controls.guard_disbursement(Doc(against_loan="loan"))
         self.f.throw.assert_not_called()
 

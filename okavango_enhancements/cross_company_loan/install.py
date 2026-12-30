@@ -1,7 +1,7 @@
 """Schema install, no payment mode changes or automatic activation."""
 import frappe
 from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
-from .controls import MARKER, RESOLVER, SETTINGS, SITE
+from .controls import MARKER, RESOLVER, SETTINGS, supported_site, configured_settings
 
 FIELDS = {
     "Journal Entry": [
@@ -31,7 +31,7 @@ def seed_fields():
         frappe.throw("Cross Company Loan Settings did not install; migration must stop.")
     meta = frappe.get_meta(SETTINGS)
     if not meta.issingle or any(not meta.has_field(field) for field in
-                               ("enabled", "due_to_account", "due_from_account", "prepare_resolver")):
+                               ("enabled", "authorized_site", "due_to_account", "due_from_account", "prepare_resolver")):
         frappe.throw("Cross Company Loan Settings schema is incomplete; migration must stop.")
     create_custom_fields(FIELDS, update=False)
 
@@ -51,9 +51,9 @@ def wrap_legacy_resolver(source):
 
 @frappe.whitelist(methods=['POST'])
 def prepare_resolver():
-    if frappe.session.user != "Administrator" or frappe.local.site != SITE:
-        frappe.throw("Administrator on staging required.", frappe.PermissionError)
-    if frappe.db.get_single_value(SETTINGS, "enabled"):
+    if frappe.session.user != "Administrator" or not supported_site():
+        frappe.throw("Administrator on an authorized site required.", frappe.PermissionError)
+    if configured_settings():
         frappe.throw("Disable the feature before installing the resolver.")
     doc = frappe.get_doc("Server Script", RESOLVER)
     if doc.disabled or doc.reference_doctype != "Loan Disbursement" or doc.doctype_event != "Before Validate":
