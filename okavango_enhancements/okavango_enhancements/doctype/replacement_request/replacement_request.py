@@ -31,13 +31,179 @@ def invoice_doc(name, lock=False):
 def values(row):
     return dict(invoice_row=row.name, item_code=row.item_code, item_name=row.item_name,
                 qty=row.qty, uom=row.uom, warehouse=row.warehouse,
-                original_stock_uom=row.stock_uom)
+                original_stock_uom=row.stock_uom,
+                bundle_parent_row=row.get("bundle_parent_row"),
+                bundle_item=row.get("bundle_item"))
+
+
+def source_rows(inv):
+    """Use the submitted transaction's packed snapshot, never today's Product Bundle."""
+    parents = {r.name: r for r in inv.items}
+    require(len(parents) == len(inv.items), "Duplicate invoice row identity.")
+    packed = {}
+    parent_positions = {r.name: i for i, r in enumerate(inv.items, 1)}
+    seen = set(parents)
+    for row in inv.get("packed_items") or []:
+        parent_name = row.get("parent_detail_docname")
+        require(parent_name in parents and row.name and row.name not in seen,
+                "Invalid packed component identity. Ask Stores to review.")
+        seen.add(row.name)
+        parent = parents[parent_name]
+        require(row.item_code and row.warehouse and row.get("uom")
+                and isfinite(flt(row.qty)) and flt(row.qty) > 0,
+                "Incomplete packed component snapshot. Ask Stores to review.")
+        require((not row.get("stock_uom") or row.get("stock_uom") == row.uom)
+                and (row.get("stock_qty") in (None, "") or flt(row.stock_qty, 9) == flt(row.qty, 9))
+                and (row.get("conversion_factor") in (None, "") or flt(row.conversion_factor, 9) == 1),
+                "Unsupported packed item unit conversion. Ask Stores to review.")
+        # Packed Item.qty is a stock quantity. Unsupported UOMs are rejected
+        # against the item master before any selected component is restored.
+        component = frappe._dict(name=row.name, item_code=row.item_code,
+            item_name=row.get("item_name") or row.item_code,
+            qty=row.qty, stock_qty=row.qty, uom=row.uom, stock_uom=row.uom,
+            conversion_factor=1, warehouse=row.warehouse,
+            bundle_parent_row=parent_name,
+            bundle_item=f"{parent.item_code} (line {parent.get('idx') or parent_positions[parent_name]})")
+        packed.setdefault(parent_name, []).append(component)
+    result = []
+    for row in inv.items:
+        result.extend(packed.get(row.name) or [row])
+    return result
+
+
+def packed_key(row):
+    return (row.get("bundle_parent_row"), row.item_code, row.warehouse)
+
+
+def check_packed_evidence(inv, selected, sources, *, verify_saved=False, lock=False):
+    """Prove the full original quantity for each selected packed component group.
+
+    Some ERPNext versions use the parent SI detail in SLE; others use Packed
+    Item detail. Both resolve to exactly one parent/item/warehouse group.
+    Ambiguous, missing, positive, or excess movements fail closed.
+    """
+    packed = [r for r in selected if r.get("bundle_parent_row")]
+    if not packed:
+        return
+    require(cint(inv.get("update_stock")), "Combo replacement requires a stock-posted invoice.")
+    require(inv.docstatus == 1 and inv.company == OFL and not inv.is_return,
+            "Original combo invoice is no longer eligible.")
+    source = {r.name: r for r in sources}
+    expected = Counter()
+    referenced = {}
+    targets = set()
+    for r in packed:
+        src = source.get(r.invoice_row)
+        require(src and src.get("bundle_parent_row") and
+                packed_key(r) == packed_key(src), "Packed component changed. Reload or review the request.")
+        if verify_saved:
+            require(r.item_code == r.original_item == src.item_code
+                    and r.original_stock_uom == src.stock_uom
+                    and r.uom == src.uom and flt(r.qty, 9) == flt(src.qty, 9)
+                    and flt(r.original_stock_qty, 9) == flt(r.replace_qty, 9) > 0,
+                    "Saved packed replacement no longer matches the submitted invoice.")
+        original = stock_item(src.item_code)
+        substitute = stock_item(r.replacement_item)
+        require(original.stock_uom == src.stock_uom
+                and substitute.stock_uom == r.replacement_uom,
+                "Packed component stock UOM changed or is unsupported.")
+        require(not any(item.get("has_serial_no") or item.get("has_batch_no")
+                        for item in (original, substitute)),
+                "Serialized or batched combo replacements require Stores review.")
+        targets.add(packed_key(src))
+
+    for src in sources:
+        if not src.get("bundle_parent_row"):
+            continue
+        key = packed_key(src)
+        if key in targets:
+            expected[key] += flt(src.stock_qty)
+            referenced[src.name] = key
+
+    actual = Counter()
+    entries = frappe.db.sql("""
+        SELECT voucher_detail_no, item_code, warehouse, actual_qty
+        FROM `tabStock Ledger Entry`
+        WHERE voucher_type='Sales Invoice' AND voucher_no=%s
+          AND company=%s AND is_cancelled=0
+    """ + (" FOR UPDATE" if lock or verify_saved else ""), (inv.name, inv.company), as_dict=True)
+    for row in entries:
+        detail = row.voucher_detail_no
+        key = referenced.get(detail, (detail, row.item_code, row.warehouse))
+        if key not in targets:
+            continue
+        require((row.item_code, row.warehouse) == key[1:],
+                "Stock ledger component link does not match the packed snapshot.")
+        qty = flt(row.actual_qty)
+        require(isfinite(qty) and qty < 0,
+                "Ambiguous original combo stock movement. Ask Stores to review.")
+        actual[key] += -qty
+    for key in targets:
+        require(flt(actual[key], 9) == flt(expected[key], 9) > 0,
+                f"Original combo stock deduction cannot be verified for {key[1]} in {key[2]}.")
+    if verify_saved:
+        used = Counter()
+        for r in packed:
+            used[r.invoice_row] += flt(r.original_stock_qty)
+            require(flt(used[r.invoice_row], 9) <= flt(source[r.invoice_row].stock_qty, 9),
+                    "Saved packed allocation exceeds the original component quantity.")
+
+
+
+def check_direct_evidence(inv, selected, sources, *, verify_saved=False, lock=False):
+    """A restoration requires actual original stock deduction, also for direct items."""
+    direct = [r for r in selected if not r.get("bundle_parent_row")]
+    if not direct:
+        return
+    require(cint(inv.get("update_stock")),
+            "Direct item replacement requires a stock-posted invoice.")
+    require(inv.docstatus == 1 and inv.company == OFL and not inv.is_return,
+            "Original invoice is no longer eligible.")
+    source = {r.name: r for r in sources}
+    expected = {}
+    allocated = Counter()
+    for r in direct:
+        src = source.get(r.invoice_row)
+        require(src and not src.get("bundle_parent_row"),
+                "Original direct invoice row changed. Reload the request.")
+        key = (src.name, src.item_code, src.warehouse)
+        expected[key] = flt(src.stock_qty)
+        if verify_saved:
+            require(r.item_code == r.original_item == src.item_code
+                    and r.warehouse == src.warehouse
+                    and r.original_stock_uom == src.stock_uom
+                    and r.uom == src.uom and flt(r.qty, 9) == flt(src.qty, 9)
+                    and flt(r.original_stock_qty, 9) == flt(flt(r.replace_qty) * flt(src.conversion_factor), 9) > 0,
+                    "Saved direct replacement no longer matches the submitted invoice.")
+            allocated[key] += flt(r.original_stock_qty)
+            require(flt(allocated[key], 9) <= flt(expected[key], 9),
+                    "Saved direct allocation exceeds the original quantity.")
+    actual = Counter()
+    detail_ids = {key[0] for key in expected}
+    entries = frappe.db.sql("""
+        SELECT voucher_detail_no, item_code, warehouse, actual_qty
+        FROM `tabStock Ledger Entry`
+        WHERE voucher_type='Sales Invoice' AND voucher_no=%s
+          AND company=%s AND is_cancelled=0
+    """ + (" FOR UPDATE" if lock or verify_saved else ""), (inv.name, inv.company), as_dict=True)
+    for entry in entries:
+        if entry.voucher_detail_no not in detail_ids:
+            continue
+        key = (entry.voucher_detail_no, entry.item_code, entry.warehouse)
+        require(key in expected, "Direct stock ledger detail does not match the invoice row.")
+        qty = flt(entry.actual_qty)
+        require(isfinite(qty) and qty < 0, "Ambiguous original direct stock movement.")
+        actual[key] += -qty
+    for key, qty in expected.items():
+        require(isfinite(qty) and flt(actual[key], 9) == flt(qty, 9) > 0,
+                f"Original direct stock deduction cannot be verified for {key[1]} in {key[2]}.")
+
 
 
 @frappe.whitelist()
 def invoice_lines(sales_invoice):
     require(frappe.has_permission(REQUEST, "create"), "Kitchen request access required.")
-    return [values(row) for row in invoice_doc(sales_invoice).items]
+    return [values(row) for row in source_rows(invoice_doc(sales_invoice))]
 
 
 def positive(qty, unit):
@@ -55,8 +221,9 @@ def stock_item(code):
     return item
 
 
-def validate_lines(rows, inv):
-    source = {r.name: r for r in inv.items}
+def validate_lines(rows, inv, *, lock=False):
+    sources = source_rows(inv)
+    source = {r.name: r for r in sources}
     require({r.invoice_row for r in rows} == set(source),
             "Invoice rows changed. Choose the invoice again.")
     chosen = []
@@ -73,6 +240,10 @@ def validate_lines(rows, inv):
             continue
         require(row.replacement_item and row.replacement_item != src.item_code,
                 "Choose a different substitute for each selected line.")
+        if not src.get("bundle_parent_row"):
+            item = frappe.get_cached_doc("Item", src.item_code)
+            require(item.is_stock_item,
+                    "Non-stock invoice row has no eligible packed snapshot. Ask Stores to review.")
         original = stock_item(src.item_code)
         substitute = stock_item(row.replacement_item)
         require(original.stock_uom == src.stock_uom and src.warehouse,
@@ -92,6 +263,8 @@ def validate_lines(rows, inv):
         positive(row.replacement_qty, row.replacement_uom)
         chosen.append(row)
     require(chosen, "Select at least one item to replace.")
+    check_packed_evidence(inv, chosen, sources, lock=lock)
+    check_direct_evidence(inv, chosen, sources, lock=lock)
     require(not {r.item_code for r in chosen}.intersection(r.replacement_item for r in chosen),
             "An item cannot be both consumed and produced in the same Repack.")
 
@@ -148,6 +321,9 @@ def check_previous(doc):
             "An identical submitted Replacement Request exists. Review the existing request.")
     for r in doc.items:
         if r.replace_item:
+            if r.get("bundle_parent_row"):
+                require(not used[r.bundle_parent_row],
+                        "A previous request covers the bundle parent. Ask Stores to review.")
             used[r.invoice_row] += flt(r.replace_qty)
             require(flt(used[r.invoice_row], 9) <= flt(r.qty, 9),
                     f"Previous requests already cover this quantity of {r.item_code}.")
@@ -219,6 +395,8 @@ def create_repack(req):
         if r.replace_item:
             draft.remarks += (f"\nOriginal {r.item_code} ({r.original_stock_qty} {r.original_stock_uom})"
                               f" / substitute {r.replacement_item} ({r.replacement_qty} {r.replacement_uom})")
+            if r.get("bundle_parent_row"):
+                draft.remarks += f" / bundle {r.bundle_item}, component {r.invoice_row}"
     for consumed, (code, qty, unit), wh in repack_rows(req):
         item = stock_item(code)
         wh = proposed_warehouse(item, req.company, wh) if consumed else wh
@@ -241,6 +419,14 @@ def create_repack(req):
 
 
 class ReplacementRequest(Document):
+    def _save(self, *args, **kwargs):
+        # Frappe locks the request row during check_if_latest, before validate.
+        # Serialize submissions on the invoice first so another submission
+        # cannot hold its own request row while waiting for the invoice lock.
+        if self.docstatus == 1:
+            invoice_doc(self.sales_invoice, lock=True)
+        return super()._save(*args, **kwargs)
+
     def validate(self):
         inv = invoice_doc(self.sales_invoice, lock=self.docstatus == 1)
         self.company = inv.company
@@ -248,7 +434,7 @@ class ReplacementRequest(Document):
         self.submitted_by = frappe.session.user if self.docstatus == 1 else None
         self.reason = (self.reason or "").strip()
         require(self.reason, "Enter a reason.")
-        validate_lines(self.items, inv)
+        validate_lines(self.items, inv, lock=self.docstatus == 1)
         if self.docstatus == 1:
             check_previous(self)
 
@@ -371,8 +557,15 @@ def guard_repack(doc, method=None):
     require(not doc.is_new(), "Create linked Repacks through Kitchen requests only.")
     if method in ("on_trash", "before_cancel"):
         return
+    # Use the same parent-first lock order as request submission. The
+    # submitted request's invoice link is immutable; check it again after
+    # locking to fail closed if the initial read was stale.
+    invoice_name = frappe.db.get_value(REQUEST, ref, "sales_invoice")
+    require(invoice_name, "Invalid or inactive Kitchen request.")
+    require(frappe.db.get_value("Sales Invoice", invoice_name, "docstatus", for_update=True) == 1,
+            "Invoice is no longer submitted.")
     req = frappe.get_doc(REQUEST, ref, for_update=True)
-    require(req.docstatus == 1 and req.repack_entry == doc.name and req.company == doc.company,
+    require(req.sales_invoice == invoice_name and req.docstatus == 1 and req.repack_entry == doc.name and req.company == doc.company,
             "Invalid or inactive Kitchen request.")
     if method == "validate":
         reconcile_pairs(doc, req)
@@ -384,6 +577,11 @@ def guard_repack(doc, method=None):
     require(frappe.db.get_value("Sales Invoice", req.sales_invoice, "docstatus", for_update=True) == 1,
             "Invoice is no longer submitted.")
     check_delivery(req.sales_invoice)
+    invoice = frappe.get_doc("Sales Invoice", req.sales_invoice, for_update=True)
+    selected = [r for r in req.items if r.replace_item]
+    sources = source_rows(invoice)
+    check_packed_evidence(invoice, selected, sources, verify_saved=True)
+    check_direct_evidence(invoice, selected, sources, verify_saved=True)
     require(doc.get_doc_before_save() and doc.get_doc_before_save().get(DIRECTION) == doc.get(DIRECTION),
             "Save the corrected Kitchen draft and review it before posting.")
     reconcile_pairs(doc, req, verify_only=True)

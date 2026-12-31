@@ -25,6 +25,26 @@ require("../../../public/js/kitchen_repack.js");
     first.replace_item=0;
     handlers["Replacement Request Line"].replace_item(frm,"line","first");
     assert.equal(first.replace_qty,0);
+    // Restricted Kitchen users must not trigger Frappe's implicit Item fetch.
+    const schema = require("../replacement_request_line/replacement_request_line.json");
+    const uomField = schema.fields.find(f => f.fieldname === "replacement_uom");
+    assert.equal(uomField.read_only, 1);
+    assert.ok(!uomField.fetch_from);
+    first.replacement_item = "SUBSTITUTE";
+    first.replacement_uom = "Old UOM";
+    let clientFetches = 0;
+    const originalCall = frappe.call;
+    frappe.call = () => { clientFetches++; throw Error("Unexpected client fetch"); };
+    frappe.model = {set_value:(dt, name, field, value)=>{locals[dt][name][field]=value}};
+    await handlers["Replacement Request Line"].replacement_item(frm,"line","first");
+    assert.equal(first.replacement_uom, "");
+    first.replacement_item = "";
+    first.replacement_uom = "Stale";
+    await handlers["Replacement Request Line"].replacement_item(frm,"line","first");
+    assert.equal(first.replacement_uom, "");
+    assert.equal(clientFetches, 0);
+    frappe.call = originalCall;
+    console.log("Restricted UOM: no implicit Item fetch; stale UOM cleared");
     // V15: exercise actual request button callbacks with a simulated Frappe form.
     const buttons = {};
     let allocation, callback, message, serial = 0;
@@ -79,6 +99,26 @@ require("../../../public/js/kitchen_repack.js");
     root.replace_item=0;
     buttons["Split Replacement"]();
     assert.match(message,/Tick Replace/);
+    // V16: same bundle parent, different packed row identities must stay independent.
+    split.doc.items = [
+        {name:"packed-a",doctype:"Line",idx:1,invoice_row:"PACK-A",bundle_parent_row:"SI-LINE",
+         bundle_item:"Combo (line 1)",item_code:"A",qty:10,replace_item:1,replace_qty:10},
+        {name:"packed-b",doctype:"Line",idx:2,invoice_row:"PACK-B",bundle_parent_row:"SI-LINE",
+         bundle_item:"Combo (line 1)",item_code:"B",qty:5,replace_item:1,replace_qty:5}
+    ];
+    allocate("packed-a",4);
+    const allocatedRow=split.doc.items[2];
+    assert.equal(allocatedRow.invoice_row,"PACK-A");
+    assert.equal(allocatedRow.bundle_parent_row,"SI-LINE");
+    assert.equal(allocatedRow.bundle_item,"Combo (line 1)");
+    assert.equal(split.doc.items[1].replace_qty,5);
+    global.locals={Line:{"packed-a":split.doc.items[0]}};
+    split.doc.items[0].replace_item=0;
+    handlers["Replacement Request Line"].replace_item(split,"Line","packed-a");
+    split.doc.items[0].replace_item=1;
+    handlers["Replacement Request Line"].replace_item(split,"Line","packed-a");
+    assert.equal(split.doc.items[0].replace_qty,6);
+    console.log("V16 packed identity, bundle context and independent component allocation passed");
     const submittedButtons=[];
     handlers["Replacement Request"].refresh({doc:{docstatus:1},fields_dict:{items:{grid:{}}},add_custom_button:n=>submittedButtons.push(n)});
     assert.equal(submittedButtons.length,0);

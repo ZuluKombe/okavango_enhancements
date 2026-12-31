@@ -19,12 +19,25 @@
    "read_only": 1
   },
   {
-   "fieldname": "item_code",
-   "label": "Item Code",
+   "fieldname": "bundle_parent_row",
+   "label": "Bundle Invoice Row",
+   "fieldtype": "Data",
+   "hidden": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "bundle_item",
+   "label": "Combo / Bundle",
    "fieldtype": "Data",
    "read_only": 1,
    "in_list_view": 1,
    "columns": 1
+  },
+  {
+   "fieldname": "item_code",
+   "label": "Item Code",
+   "fieldtype": "Data",
+   "read_only": 1
   },
   {
    "fieldname": "item_name",
@@ -87,7 +100,7 @@
    "label": "Stock UOM",
    "fieldtype": "Data",
    "read_only": 1,
-   "fetch_from": "replacement_item.stock_uom",
+   "description": "Validated and filled automatically on save.",
    "in_list_view": 1,
    "columns": 1
   },
@@ -107,6 +120,8 @@
  "field_order": [
   "replace_item",
   "invoice_row",
+  "bundle_parent_row",
+  "bundle_item",
   "item_code",
   "item_name",
   "qty",

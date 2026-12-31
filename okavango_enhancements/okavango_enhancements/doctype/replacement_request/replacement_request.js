@@ -18,7 +18,7 @@
                 frm.add_custom_button(__("Split Replacement"), () => {
                     const rows = (frm.doc.items || []).filter(r => Number(r.replace_item));
                     if (!rows.length) return frappe.msgprint(__("Tick Replace on an invoice item first."));
-                    const choices = rows.map(r => ({label: `${r.idx}: ${r.item_code} (${r.replace_qty})`, value: r.name}));
+                    const choices = rows.map(r => ({label: `${r.idx}: ${r.bundle_item ? r.bundle_item + " / " : ""}${r.item_code} (${r.replace_qty})`, value: r.name}));
                     frappe.prompt([
                         {fieldname: "row", fieldtype: "Select", label: __("Allocation"), options: choices,
                             default: choices.length === 1 ? choices[0].value : "", reqd: 1},
@@ -31,6 +31,7 @@
                         }
                         frm.add_child("items", {
                             invoice_row: r.invoice_row, item_code: r.item_code, item_name: r.item_name,
+                            bundle_parent_row: r.bundle_parent_row, bundle_item: r.bundle_item,
                             qty: r.qty, uom: r.uom, warehouse: r.warehouse, original_stock_uom: r.original_stock_uom,
                             replace_item: 1, original_item: r.item_code, replace_qty: qty, replacement_qty: 0
                         });
@@ -77,6 +78,11 @@
         }
     });
     frappe.ui.form.on("Replacement Request Line", {
+        replacement_item(frm, cdt, cdn) {
+            // The server resolves the canonical stock UOM on save; do not fetch
+            // Item fields in the browser or require broader Item permissions.
+            return frappe.model.set_value(cdt, cdn, "replacement_uom", "");
+        },
         replace_item(frm, cdt, cdn) {
             const row = locals[cdt][cdn];
             const selected = Number(row.replace_item);
