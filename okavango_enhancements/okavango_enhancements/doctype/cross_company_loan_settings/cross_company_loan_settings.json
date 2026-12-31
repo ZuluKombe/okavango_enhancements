@@ -23,7 +23,7 @@
       "fieldname": "authorized_site",
       "fieldtype": "Data",
       "label": "Authorized Server Site",
-      "description": "Enter the exact server site name (not a URL). Administrator authorization is required before enabling. An existing authorized executive GL policy is required on production."
+      "description": "Enter the exact server site name (not a URL). On a non-staging site, save this binding while funding is disabled first. Existing authorized executive GL policy is required."
     },
     {
       "fieldname": "due_to_account",

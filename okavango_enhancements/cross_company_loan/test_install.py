@@ -33,6 +33,7 @@ class InstallRejected(Exception):
 class InstallTest(unittest.TestCase):
     def setUp(self):
         self.f = Mock()
+        self.f.local.site = install.SITE
         self.f.throw.side_effect = InstallRejected
         self.f.get_meta.return_value.issingle = 1
         self.f.get_meta.return_value.has_field.return_value = True
@@ -133,3 +134,18 @@ class InstallTest(unittest.TestCase):
     def test_unknown_resolver_refused(self):
         with self.assertRaises(ValueError):
             install.wrap_legacy_resolver("print('unrecognised')")
+
+    def test_inconsistent_managed_wrapper_refused(self):
+        with self.assertRaises(ValueError):
+            install.wrap_legacy_resolver(install.MARKER + "\npass")
+
+    def test_production_resolver_requires_saved_disabled_binding(self):
+        self.f.local.site = "production.example.invalid"
+        self.f.session.user = "Administrator"
+        with patch.object(install, "supported_site", return_value=True), \
+             patch.object(install, "configured_settings", return_value=None):
+            for site, enabled in ((None, 0), (install.SITE, 1), (self.f.local.site, 1)):
+                self.f.db.get_single_value.side_effect = lambda dt, field: site if field == "authorized_site" else enabled
+                with self.assertRaises(InstallRejected):
+                    install.prepare_resolver()
+        self.f.get_doc.assert_not_called()

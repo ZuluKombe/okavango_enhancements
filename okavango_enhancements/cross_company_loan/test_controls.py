@@ -220,7 +220,7 @@ class ControlsTest(unittest.TestCase):
         with patch.object(controls, "require_config", return_value=Doc()), \
              patch.object(controls, "expected", return_value=self.moves):
             result = controls.staging_readiness(loan.name, "Airtel")
-        self.assertEqual(result["version"], "1.1.0")
+        self.assertEqual(result["version"], controls.VERSION)
         self.assertEqual(result["product"], product.name)
         self.assertTrue(result["legacy_product_mapping"])
         self.assertFalse(result["active_funding_journal_exists"])
@@ -362,6 +362,7 @@ class ControlsTest(unittest.TestCase):
     def test_admin_settings_require_explicit_current_site_and_resolver(self):
         site = self.production()
         self.f.session.user = "Administrator"
+        self.f.db.get_single_value.return_value = site
         with patch.object(controls, "require_account_shape") as shape, \
              patch.object(controls, "resolver_ready", return_value=False):
             for binding in (None, controls.SITE, "other.invalid"):
@@ -374,6 +375,7 @@ class ControlsTest(unittest.TestCase):
     def test_admin_settings_validate_accounts_and_existing_gl_policy(self):
         site = self.production()
         self.f.session.user = "Administrator"
+        self.f.db.get_single_value.return_value = site
         gl = Mock()
         with patch.object(controls, "require_account_shape") as shape, \
              patch.object(controls, "resolver_ready", return_value=True), \
@@ -432,6 +434,66 @@ class ControlsTest(unittest.TestCase):
                            ("reference_doctype", "Journal Entry"), ("doctype_event", "After Submit")):
             self.f.db.get_value.return_value = Doc(source, **{key: value})
             self.assertFalse(controls.resolver_ready())
+
+    def test_production_requires_disabled_binding_save_before_activation(self):
+        site = self.production()
+        self.f.session.user = "Administrator"
+        for previous in (None, controls.SITE):
+            self.f.db.get_single_value.return_value = previous
+            with self.assertRaisesRegex(Rejected, "disabled before activation"):
+                controls.validate_settings(Doc(enabled=1, authorized_site=site))
+
+    def test_active_managed_records_prevent_rebinding(self):
+        site = self.production()
+        self.f.session.user = "Administrator"
+        self.f.db.get_single_value.return_value = controls.SITE
+        self.f.get_meta.return_value.has_field.return_value = True
+        self.f.db.exists.return_value = True
+        with self.assertRaisesRegex(Rejected, "Reconcile active managed"):
+            controls.validate_settings(Doc(enabled=0, authorized_site=site))
+        self.f.db.exists.return_value = False
+        controls.validate_settings(Doc(enabled=0, authorized_site=site))
+        self.f.db.set_value.assert_not_called()
+
+    def test_production_rejects_qa_ledgers_and_references(self):
+        self.production()
+        for value in ("QA Cross Company Due to OFL - OCL", "qa-reference", " QA_test"):
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(Rejected, "Staging QA"):
+                    controls.ledger(value)
+                with self.assertRaisesRegex(Rejected, "Staging QA"):
+                    controls.reject_duplicate_reference("Airtel", value)
+        self.f.db.get_value.assert_not_called()
+        self.f.db.sql.assert_not_called()
+
+    def test_staging_qa_names_still_allowed(self):
+        controls.reject_staging_qa_value("QA-ROLLBACK-TEST")
+        self.f.throw.assert_not_called()
+
+    def test_readiness_denies_non_admin_and_unknown_site(self):
+        self.production()
+        with self.assertRaises(Rejected):
+            controls.site_readiness()
+        self.f.session.user = "Administrator"
+        self.f.local.site = "clone.invalid"
+        with self.assertRaises(Rejected):
+            controls.site_readiness()
+
+    def test_pre_activation_readiness_is_read_only(self):
+        site = self.production()
+        self.f.session.user = "Administrator"
+        self.f.get_single.return_value = Doc(enabled=0, authorized_site=site)
+        mod = types.ModuleType("okavango_enhancements.finance_gl_approval")
+        mod.controls = Mock()
+        mod.controls._enabled.return_value = True
+        with patch.dict(sys.modules, {mod.__name__: mod}), patch.object(controls, "resolver_ready", return_value=False):
+            status = controls.site_readiness()
+        self.assertTrue(status["site_binding_valid"])
+        self.assertTrue(status["executive_gl_policy_ready"])
+        self.assertFalse(status["configured_enabled"])
+        self.assertFalse(status["processing_gate_ready"])
+        self.f.db.set_value.assert_not_called()
+        self.f.db.sql.assert_not_called()
 
     def test_api_forged_journal(self):
         with self.assertRaises(Rejected):

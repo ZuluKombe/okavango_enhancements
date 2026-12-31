@@ -15,11 +15,13 @@ SETTINGS = "Cross Company Loan Settings"
 OWNER = "Okavango Catering Limited"
 FUNDER = "Okavango Foods Limited"
 SITE = "okavango-staging.fsn.frappe.cloud"
+VERSION = "1.1.1"
 JE_LOAN = "custom_cross_company_loan"
 JE_DUE_TO = "custom_cross_company_due_to"
 LD_JE = "custom_cross_company_funding_journal"
 RESOLVER = "SA - Resolve Disbursement Payment Mode"
 MARKER = "# OKAVANGO CROSS COMPANY LOAN V1: managed route"
+RESOLVER_PREFIX = MARKER + '\nif not doc.get("custom_cross_company_funding_journal"):\n'
 _SCOPE = ContextVar("okavango_cross_company_loan_scope", default=None)
 
 
@@ -85,7 +87,16 @@ def validate_settings(doc):
     if bound and (not supported_site() or bound != frappe.local.site):
         # Allow a copied database to be disabled/cleared, never activated.
         deny("Enter the actual authorized server site, or clear the site binding.")
-    if cint(doc.get("enabled")) != 1:
+    enabled = cint(doc.get("enabled")) == 1
+    if frappe.local.site != SITE and bound:
+        previous = frappe.db.get_single_value(SETTINGS, "authorized_site")
+        if previous != bound:
+            if enabled:
+                deny("Save the new production site binding with funding disabled before activation.")
+            if frappe.get_meta("Journal Entry").has_field(JE_LOAN) and frappe.db.exists(
+                    "Journal Entry", {JE_LOAN: ["is", "set"], "docstatus": ["<", 2]}):
+                deny("Reconcile active managed funding journals before rebinding this site.")
+    if not enabled:
         return
     if not supported_site() or bound != frappe.local.site:
         deny("Explicit authorization for the current server site is required.")
@@ -101,14 +112,20 @@ def validate_settings(doc):
 def resolver_ready():
     source = frappe.db.get_value("Server Script", RESOLVER,
         ["script", "disabled", "reference_doctype", "doctype_event"], as_dict=True)
-    prefix = MARKER + '\nif not doc.get("custom_cross_company_funding_journal"):\n'
     return bool(source and not source.disabled
                 and source.reference_doctype == "Loan Disbursement"
                 and source.doctype_event == "Before Validate"
-                and isinstance(source.script, str) and source.script.startswith(prefix))
+                and isinstance(source.script, str) and source.script.startswith(RESOLVER_PREFIX))
+
+
+def reject_staging_qa_value(value):
+    """Known QA names/references are not valid on non-staging sites."""
+    if frappe.local.site != SITE and str(value or "").strip().lower().startswith(("qa-", "qa ", "qa_")):
+        frappe.throw("Staging QA mappings and payment references are not permitted on this site.")
 
 
 def ledger(name):
+    reject_staging_qa_value(name)
     if not name:
         frappe.throw("Required ledger mapping is missing.")
     a = frappe.db.get_value("Account", name,
@@ -222,7 +239,7 @@ def staging_readiness(loan_name, mode_of_payment):
     product = resolve_approved_product(loan, app)
     moves = expected(loan, mode_of_payment, s)
     return {
-        "version": "1.1.0",
+        "version": VERSION,
         "product": product.name,
         "legacy_product_mapping": not bool(loan.get("loan_product") and app.get("loan_product")),
         "active_funding_journal_exists": bool(existing_funding(loan.name)),
@@ -230,6 +247,35 @@ def staging_readiness(loan_name, mode_of_payment):
             "against_loan": loan.name, "docstatus": 1})),
         "expected_gl": [{"company": row.company, "account": row.account,
                          "debit": str(row.debit), "credit": str(row.credit)} for row in moves],
+    }
+
+
+@frappe.whitelist(methods=["GET"])
+def site_readiness():
+    """Report configuration before activation without modifying records."""
+    if frappe.session.user != "Administrator" or not supported_site():
+        deny("Administrator on an authorized site required.")
+    from okavango_enhancements.finance_gl_approval import controls as gl
+    s = frappe.get_single(SETTINGS) if frappe.db.exists("DocType", SETTINGS) else None
+    gl_ready = False
+    if gl._enabled():
+        gl._require_site()
+        gl._approver_users()
+        gl_ready = True
+    resolver_ok = resolver_ready()
+    bound = bool(s and site_bound(s))
+    enabled = bool(s and cint(s.enabled) == 1)
+    return {
+        "version": VERSION,
+        "site": frappe.local.site,
+        "configured_site": s.get("authorized_site") if s else None,
+        "site_binding_valid": bound,
+        "configured_enabled": enabled,
+        "resolver_ready": resolver_ok,
+        "executive_gl_policy_ready": gl_ready,
+        "processing_gate_ready": bool(bound and enabled and resolver_ok and gl_ready),
+        "due_to_account": s.get("due_to_account") if s else None,
+        "due_from_account": s.get("due_from_account") if s else None,
     }
 
 
@@ -256,6 +302,7 @@ def existing_funding(loan, exclude=None, *, current=False):
 def reject_duplicate_reference(mode, reference, exclude=None):
     if not mode or not reference:
         frappe.throw("Payment mode and reference required.")
+    reject_staging_qa_value(reference)
     # Serialize the same payment mode across loans until the enclosing
     # request commits or rolls back; never release this lock early.
     if not frappe.db.sql("select name from `tabMode of Payment` where name=%s for update", (mode,)):

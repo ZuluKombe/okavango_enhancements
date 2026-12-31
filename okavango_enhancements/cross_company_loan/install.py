@@ -1,7 +1,8 @@
 """Schema install, no payment mode changes or automatic activation."""
 import frappe
+from frappe.utils import cint
 from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
-from .controls import MARKER, RESOLVER, SETTINGS, supported_site, configured_settings
+from .controls import MARKER, RESOLVER_PREFIX, RESOLVER, SETTINGS, SITE, supported_site, configured_settings
 
 FIELDS = {
     "Journal Entry": [
@@ -38,6 +39,8 @@ def seed_fields():
 
 def wrap_legacy_resolver(source):
     if source.startswith(MARKER + "\n"):
+        if not source.startswith(RESOLVER_PREFIX):
+            raise ValueError("Managed resolver wrapper is inconsistent. Review manually.")
         return source
     required = ('if doc.against_loan:', '"Mode of Payment Account"',
                 'doc.disbursement_account', 'loan.company',
@@ -55,6 +58,10 @@ def prepare_resolver():
         frappe.throw("Administrator on an authorized site required.", frappe.PermissionError)
     if configured_settings():
         frappe.throw("Disable the feature before installing the resolver.")
+    if frappe.local.site != SITE and (
+            frappe.db.get_single_value(SETTINGS, "authorized_site") != frappe.local.site
+            or cint(frappe.db.get_single_value(SETTINGS, "enabled")) == 1):
+        frappe.throw("Save the actual site binding with funding disabled before preparing the resolver.")
     doc = frappe.get_doc("Server Script", RESOLVER)
     if doc.disabled or doc.reference_doctype != "Loan Disbursement" or doc.doctype_event != "Before Validate":
         frappe.throw("Unexpected resolver state; no change made.")
