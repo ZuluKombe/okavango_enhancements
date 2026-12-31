@@ -1,7 +1,8 @@
 frappe.pages["imr-management-dashboard"].on_page_load = function(wrapper) {
     const page = frappe.ui.make_app_page({parent:wrapper,title:__("Internal Material Requests"),single_column:true});
     const main = $(page.body);
-    const draw=()=>frappe.call({method:"okavango_enhancements.imr.dashboard.get_dashboard",callback:r=>{
+    const company = page.add_field({fieldname:"company",label:__("Company"),fieldtype:"Link",options:"Company"});
+    const draw=()=>frappe.call({method:"okavango_enhancements.imr.dashboard.get_dashboard",args:{company:company.get_value() || null},callback:r=>{
         if (!r.message) return;
         const d=r.message; main.empty();
         const grid=$('<div class="row" style="row-gap:16px"></div>').appendTo(main);

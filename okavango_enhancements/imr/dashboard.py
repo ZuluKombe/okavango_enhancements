@@ -4,14 +4,15 @@ import frappe
 from frappe.utils import nowdate, getdate, add_months, get_first_day, flt
 
 from . import service as s
-from .permissions import scope
+from .permissions import scope, report_company, roles_for_company
 
 
 @frappe.whitelist()
-def get_dashboard():
-    roles = set(frappe.get_roles())
+def get_dashboard(company=None):
+    company = report_company(frappe.session.user, company)
+    roles = roles_for_company(frappe.session.user, company)
 
-    if scope(frappe.session.user) != "all" or (
+    if scope(frappe.session.user, company) != "all" or (
         frappe.session.user != "Administrator"
         and not roles & {
             s.APPROVER,
@@ -26,7 +27,7 @@ def get_dashboard():
 
     rows = frappe.get_list(
         s.IMR,
-        filters={"company": s.COMPANY},
+        filters={"company": company},
         fields=[
             "name",
             "workflow_state",
@@ -73,7 +74,7 @@ def get_dashboard():
                 "Stock Entry",
                 filters={
                     s.REFERENCE: ["in", names],
-                    "company": s.COMPANY,
+                    "company": company,
                     "docstatus": 1,
                     "posting_date": [
                         ">=",

@@ -1,5 +1,6 @@
 frappe.query_reports["IMR Reconciliation Report"] = {
     filters: [
+        {fieldname: "company", label: __("Company"), fieldtype: "Link", options: "Company"},
         {
             fieldname: "from_date",
             label: __("From Date"),
