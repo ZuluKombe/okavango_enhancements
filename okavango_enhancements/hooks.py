@@ -635,3 +635,12 @@ after_sync = _imr_extend_hook(globals().get("after_sync"), _imr + ".install.seed
 after_migrate = _imr_extend_hook(globals().get("after_migrate"), _imr + ".install.seed_imr")
 scheduler_events = globals().get("scheduler_events", {})
 scheduler_events.setdefault("cron", {}).setdefault("*/15 * * * *", []).append(_imr + ".notifications.reminders")
+
+
+# 2027 annual leave expiry protection. Preserve all pre-existing overrides.
+override_whitelisted_methods = globals().get("override_whitelisted_methods", {})
+_annual_expiry_method = "hrms.hr.doctype.leave_ledger_entry.leave_ledger_entry.expire_allocation"
+assert _annual_expiry_method not in override_whitelisted_methods
+override_whitelisted_methods[_annual_expiry_method] = (
+    "okavango_enhancements.leave_2027_expiry.expire_allocation"
+)
