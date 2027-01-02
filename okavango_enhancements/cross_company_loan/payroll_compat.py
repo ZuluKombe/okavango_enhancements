@@ -48,12 +48,22 @@ def _unfunded_legacy(doc, row):
     return True
 
 
+def payroll_authorized():
+    """Funding pause must not disable native payroll compatibility."""
+    if not controls.supported_site():
+        return False
+    frappe = controls.frappe
+    if not frappe.db.exists("DocType", controls.SETTINGS):
+        return False
+    return controls.binding_matches(frappe.get_single(controls.SETTINGS))
+
+
 def wrap_selector(native):
     @wraps(native)
     def select(doc):
         rows = native(doc)
         if (_current_slip.get() is not doc or doc.company != controls.OWNER
-                or not controls.settings()):
+                or not payroll_authorized()):
             return rows
         return [row for row in rows if not _unfunded_legacy(doc, row)]
     select._okavango_unfunded_legacy = True
