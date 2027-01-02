@@ -22,7 +22,7 @@ class PayrollCompatTest(unittest.TestCase):
         self.db = Mock()
         self.db.get_value.return_value = self.loan
         self.db.exists.return_value = False
-        self.settings_patch = patch.object(controls, "settings", return_value=object())
+        self.settings_patch = patch.object(compat, "payroll_authorized", return_value=True)
         self.settings = self.settings_patch.start()
         self.addCleanup(self.settings_patch.stop)
         p = patch.object(controls, "frappe", types.SimpleNamespace(db=self.db))
@@ -65,11 +65,11 @@ class PayrollCompatTest(unittest.TestCase):
                     doctype == dt or (doctype == "DocType" and filters == dt))
                 self.assertEqual(self.select(), self.rows)
 
-    def test_other_company_and_disabled_site_native_unchanged(self):
+    def test_other_company_and_unauthorized_site_native_unchanged(self):
         self.doc.company = "Okavango Foods Limited"
         self.assertIs(self.select(), self.rows)
         self.doc.company = controls.OWNER
-        self.settings.return_value = None
+        self.settings.return_value = False
         self.assertIs(self.select(), self.rows)
         self.db.get_value.assert_not_called()
 
@@ -84,3 +84,33 @@ class PayrollCompatTest(unittest.TestCase):
                     self.assertEqual(wrapper(self.doc), [self.funded])
                 raise RuntimeError("simulated native error")
         self.assertIs(self.utils._get_loan_details(self.doc), self.rows)
+
+
+class PayrollAuthorizationTest(unittest.TestCase):
+    def test_funding_switch_does_not_control_payroll(self):
+        for enabled in (0, 1):
+            with self.subTest(enabled=enabled):
+                config = {"enabled": enabled, "authorized_site": controls.SITE}
+                db = Mock()
+                db.exists.return_value = True
+                fake = types.SimpleNamespace(
+                    db=db, get_single=Mock(return_value=config),
+                    local=types.SimpleNamespace(site=controls.SITE))
+                with patch.object(controls, "frappe", fake):
+                    self.assertTrue(compat.payroll_authorized())
+
+    def test_missing_or_mismatched_configuration_fails_closed(self):
+        db = Mock()
+        fake = types.SimpleNamespace(
+            db=db, get_single=Mock(return_value={"authorized_site": "other"}),
+            local=types.SimpleNamespace(site=controls.SITE))
+        with patch.object(controls, "frappe", fake):
+            db.exists.return_value = False
+            self.assertFalse(compat.payroll_authorized())
+            fake.get_single.assert_not_called()
+            db.exists.return_value = True
+            self.assertFalse(compat.payroll_authorized())
+            with patch.object(controls, "supported_site", return_value=False):
+                fake.get_single.reset_mock()
+                self.assertFalse(compat.payroll_authorized())
+                fake.get_single.assert_not_called()
