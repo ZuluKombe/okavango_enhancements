@@ -635,3 +635,43 @@ after_sync = _imr_extend_hook(globals().get("after_sync"), _imr + ".install.seed
 after_migrate = _imr_extend_hook(globals().get("after_migrate"), _imr + ".install.seed_imr")
 scheduler_events = globals().get("scheduler_events", {})
 scheduler_events.setdefault("cron", {}).setdefault("*/15 * * * *", []).append(_imr + ".notifications.reminders")
+
+
+# Cross-company employee advance funding: disabled by default, staging only.
+# Append to existing JE approvals/OPR handlers; never replace them.
+_ccl = "okavango_enhancements.cross_company_loan"
+for _event, _fn in {
+    "validate": "guard_journal",
+    "before_submit": "guard_journal",
+    "on_submit": "on_funding_submit",
+    "before_cancel": "before_funding_cancel",
+    "on_cancel": "after_funding_cancel",
+    "before_update_after_submit": "protect_managed_journal",
+    "on_trash": "protect_managed_journal",
+    "before_change": "direct_update_guard",
+}.items():
+    _register_material_request_hook("Journal Entry", _event, _ccl + ".controls." + _fn)
+for _event, _fn in {
+    "before_validate": "guard_disbursement",
+    "validate": "guard_disbursement",
+    "before_submit": "guard_disbursement",
+    "before_cancel": "protect_managed_ld",
+    "before_update_after_submit": "protect_managed_ld",
+    "on_trash": "protect_managed_ld",
+    "before_change": "direct_update_guard",
+}.items():
+    _register_material_request_hook("Loan Disbursement", _event, _ccl + ".controls." + _fn)
+
+after_sync = _imr_extend_hook(globals().get("after_sync"), _ccl + ".install.seed_fields")
+after_migrate = _imr_extend_hook(globals().get("after_migrate"), _ccl + ".install.seed_fields")
+after_migrate = _imr_extend_hook(globals().get("after_migrate"),
+    "okavango_enhancements.finance_gl_approval.desk_settings.seed")
+_ccl_js = doctype_js.get("Loan Application", [])
+doctype_js["Loan Application"] = ([_ccl_js] if isinstance(_ccl_js, str) else list(_ccl_js)) + [
+    "public/js/cross_company_loan.js"
+]
+
+# HRMS v15: exclude only verified unfunded legacy OCL loans from the native
+# payroll selector, without backfilling source records or replacing accounting.
+assert "Salary Slip" not in override_doctype_class
+override_doctype_class["Salary Slip"] = _ccl + ".payroll_override.OkavangoSalarySlip"

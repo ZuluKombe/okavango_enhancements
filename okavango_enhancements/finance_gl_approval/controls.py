@@ -14,6 +14,7 @@ import json
 import frappe
 from frappe import _
 from frappe.utils import cint, flt, now_datetime, get_datetime
+from . import desk_settings
 
 FEATURE_FLAG = "okavango_finance_gl_approval_enabled"
 SITE_KEY = "okavango_finance_gl_approval_authorized_site"
@@ -47,16 +48,24 @@ SNAPSHOT_EXCLUDE = {
 }
 
 
-def _enabled():
+def _legacy_enabled():
     return cint(frappe.conf.get(FEATURE_FLAG, 0)) == 1
 
 
+def _enabled():
+    return _legacy_enabled() or desk_settings.active()
+
+
 def _require_site():
+    if not _legacy_enabled() and desk_settings.active():
+        return
     if frappe.conf.get(SITE_KEY) != frappe.local.site:
         frappe.throw(_("GL approval configuration is not authorised for this site."), frappe.PermissionError)
 
 
 def _approver_users():
+    if not _legacy_enabled() and desk_settings.active():
+        return set(desk_settings.APPROVERS)
     users = frappe.conf.get(USERS_KEY) or []
     if isinstance(users, str):
         try:
@@ -227,8 +236,17 @@ def _verify_expense_source(doc, previous=None):
 
 def _require_approver(doc=None):
     user = frappe.session.user
-    if not is_authorized_approver(user):
-        frappe.throw(_("Only the named COO or CEO may approve this ledger posting."), frappe.PermissionError)
+    # Administrator is explicitly authorised for JE/PE only, with the
+    # dedicated role and the same site and separation-of-duties checks.
+    _require_site()
+    admin_ledger_approver = (
+        user == "Administrator"
+        and doc is not None
+        and doc.doctype in CONTROLLED_DOCTYPES
+        and APPROVER_ROLE in frappe.get_roles(user)
+    )
+    if not admin_ledger_approver and not is_authorized_approver(user):
+        frappe.throw(_("Only an authorised executive or Administrator may approve this ledger posting."), frappe.PermissionError)
     if doc and user in (doc.owner, doc.get("custom_gl_prepared_by")):
         frappe.throw(_("You cannot approve a transaction you prepared or created."), frappe.PermissionError)
 
