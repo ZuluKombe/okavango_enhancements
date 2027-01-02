@@ -670,3 +670,8 @@ _ccl_js = doctype_js.get("Loan Application", [])
 doctype_js["Loan Application"] = ([_ccl_js] if isinstance(_ccl_js, str) else list(_ccl_js)) + [
     "public/js/cross_company_loan.js"
 ]
+
+# HRMS v15: exclude only verified unfunded legacy OCL loans from the native
+# payroll selector, without backfilling source records or replacing accounting.
+assert "Salary Slip" not in override_doctype_class
+override_doctype_class["Salary Slip"] = _ccl + ".payroll_override.OkavangoSalarySlip"
